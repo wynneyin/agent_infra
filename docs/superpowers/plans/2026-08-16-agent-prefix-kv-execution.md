@@ -232,16 +232,16 @@
 - `PendingReq` 增加 `agent_prompt`、`cache_lease`；`Req` 增加 `agent_prompt`、`cache_lease`、`allocated_len`、`prompt_len`。
 - Prefill admission 使用 `miss_tokens + output_len`，其中 `miss_tokens = input_len - lease.cached_len`。
 
-- [ ] 写失败测试：cache hit admission 后 `Req.cached_len` 等于 lease length，page table prefix 等于 canonical slots。
-- [ ] 写失败测试：`_make_positions`/input mapping 只包含 miss tail；full hit 回退最后一个 prompt token。
-- [ ] 写失败测试：prefill budget 使用 miss token 数，不再使用完整 prompt 长度。
-- [ ] 写失败测试：容量不足或 budget 未选中时 lease 被释放，不遗留 ref count。
-- [ ] 写失败测试：两个同时 admission 的请求对共享 prefix 各持有 lease，完成前 victim 不可淘汰。
-- [ ] 运行定向测试，确认红灯。
-- [ ] admission 对候选先 acquire lease，再以锁定后的 free+evictable 容量判断；失败立即 release。
-- [ ] 创建 Req 时 attach prefix，复制完整 token 到 token_pool，但 forward mapping 只选 `[cached_len:device_len)`。
-- [ ] 每次物理 allocation 更新 `req.allocated_len`，为异常清理提供精确所有权边界。
-- [ ] 重跑定向测试，预期通过。
+- [x] 写失败测试：cache hit admission 后 `Req.cached_len` 等于 lease length，page table prefix 等于 canonical slots。
+- [x] 写失败测试：`_make_positions`/input mapping 只包含 miss tail；full hit 回退最后一个 prompt token。
+- [x] 写失败测试：prefill budget 使用 miss token 数，不再使用完整 prompt 长度。
+- [x] 写失败测试：容量不足或 budget 未选中时 lease 被释放，不遗留 ref count。
+- [x] 写失败测试：两个同时 admission 的请求对共享 prefix 各持有 lease，完成前 victim 不可淘汰。
+- [x] 运行定向测试，确认红灯。
+- [x] admission 对候选先 acquire lease，再以锁定后的 free+evictable 容量判断；失败立即 release。
+- [x] 创建 Req 时 attach prefix，复制完整 token 到 token_pool，但 forward mapping 只选 `[cached_len:device_len)`。
+- [x] 每次物理 allocation 更新 `req.allocated_len`，为异常清理提供精确所有权边界。
+- [x] 重跑定向测试，预期通过。
 
 **Acceptance:** Scheduler 真正跳过命中 prefix 的 Prefill，只对 miss tail 构造 positions/input/out_loc；admission 与 lease 生命周期一致。
 

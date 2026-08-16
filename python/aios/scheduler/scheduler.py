@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING, List, NamedTuple, Tuple, TypeAlias
 
 import torch
 
+from agent_infra import AgentPrompt, validate_agent_prompt
+
 from ..core import Batch, Req, SamplingParams
 from .cache import CacheManager
 from .common import PendingReq
@@ -77,12 +79,26 @@ class Scheduler:
     # --------------------------------------------------------------- admission
 
     def add_request(
-        self, input_ids: torch.Tensor, sampling_params: SamplingParams
+        self,
+        input_ids: torch.Tensor,
+        sampling_params: SamplingParams,
+        agent_prompt: AgentPrompt | None = None,
     ) -> int:
+        if not input_ids.is_cpu:
+            raise ValueError("Scheduler input_ids must be a CPU tensor")
+        if agent_prompt is not None:
+            validate_agent_prompt(agent_prompt)
+            if tuple(input_ids.tolist()) != agent_prompt.token_ids:
+                raise ValueError("input_ids do not match AgentPrompt.token_ids")
         uid = self._next_uid
         self._next_uid += 1
         self.prefill_manager.add_one_req(
-            PendingReq(uid=uid, input_ids=input_ids, sampling_params=sampling_params)
+            PendingReq(
+                uid=uid,
+                input_ids=input_ids,
+                sampling_params=sampling_params,
+                agent_prompt=agent_prompt,
+            )
         )
         return uid
 

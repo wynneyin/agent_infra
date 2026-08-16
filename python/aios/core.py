@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, List, Literal
 
 import torch
 
+from agent_infra import AgentPrompt, CacheLease, validate_agent_prompt
+
 if TYPE_CHECKING:
     from aios.attention import BaseAttnBackend, BaseAttnMetadata
     from aios.kvcache import MHAKVCache
@@ -32,13 +34,28 @@ class Req:
     output_len: int
     uid: int
     sampling_params: SamplingParams
+    agent_prompt: AgentPrompt | None = None
+    cache_lease: CacheLease = field(default_factory=CacheLease.empty)
+    prompt_len: int | None = None
+    allocated_len: int | None = None
     generated: List[int] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         assert self.input_ids.is_cpu
+        if self.prompt_len is None:
+            self.prompt_len = len(self.input_ids)
+        if self.allocated_len is None:
+            self.allocated_len = self.cached_len
+        if self.agent_prompt is not None:
+            validate_agent_prompt(self.agent_prompt)
+            assert tuple(self.input_ids[: self.prompt_len].tolist()) == (
+                self.agent_prompt.token_ids
+            )
+        assert self.cache_lease.cached_len == self.cached_len
         self.device_len = len(self.input_ids)
         self.max_device_len = len(self.input_ids) + self.output_len
-        assert 0 <= self.cached_len < self.device_len <= self.max_device_len
+        assert 0 <= self.cached_len <= self.allocated_len
+        assert self.cached_len < self.device_len <= self.max_device_len
 
     @property
     def remain_len(self) -> int:

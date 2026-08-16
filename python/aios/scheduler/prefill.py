@@ -33,6 +33,7 @@ class PrefillManager:
     def _can_admit(
         self,
         pending: PendingReq,
+        miss_len: int,
         scheduled_count: int = 0,
         scheduled_reserved: int = 0,
     ) -> bool:
@@ -40,7 +41,7 @@ class PrefillManager:
         # also the max-running admission limit, as in mini-sglang.
         if self.table_manager.available_size - scheduled_count <= 0:
             return False
-        needed = pending.input_len + pending.output_len
+        needed = miss_len + pending.output_len
         reserved = self.decode_manager.inflight_tokens + scheduled_reserved
         return (needed + reserved) <= self.cache_manager.available_size
 
@@ -52,18 +53,22 @@ class PrefillManager:
         scheduled_tokens = 0
         scheduled_reserved = 0
         for pending in self.pending_list:
-            prompt_len = pending.input_len
-            if selected and scheduled_tokens + prompt_len > prefill_budget:
+            if self.table_manager.available_size - len(selected) <= 0:
                 break
-            if prompt_len > prefill_budget and selected:
+            lease = self.cache_manager.match_prefix(pending.agent_prompt)
+            miss_len = pending.input_len - lease.cached_len
+            if selected and scheduled_tokens + miss_len > prefill_budget:
+                self.cache_manager.release_prefix(lease)
                 break
             if not self._can_admit(
-                pending, len(selected), scheduled_reserved
+                pending, miss_len, len(selected), scheduled_reserved
             ):
+                self.cache_manager.release_prefix(lease)
                 break
+            pending.cache_lease = lease
             selected.append(pending)
-            scheduled_tokens += prompt_len
-            scheduled_reserved += prompt_len + pending.output_len
+            scheduled_tokens += miss_len
+            scheduled_reserved += miss_len + pending.output_len
             if scheduled_tokens >= prefill_budget:
                 break
 
@@ -76,6 +81,7 @@ class PrefillManager:
             # Allocate table slot and write prompt tokens. KV pages are allocated
             # later in Scheduler._prepare_batch, matching mini-sglang's flow.
             table_idx = self.table_manager.allocate()
+            self.cache_manager.attach_prefix(table_idx, pending.cache_lease)
             prompt_len = pending.input_len
             device_ids = self.table_manager.token_pool[table_idx, :prompt_len]
             host_ids = pending.input_ids.to(torch.int32)
@@ -86,10 +92,14 @@ class PrefillManager:
             req = Req(
                 input_ids=pending.input_ids,
                 table_idx=table_idx,
-                cached_len=0,
+                cached_len=pending.cache_lease.cached_len,
                 output_len=pending.output_len,
                 uid=pending.uid,
                 sampling_params=pending.sampling_params,
+                agent_prompt=pending.agent_prompt,
+                cache_lease=pending.cache_lease,
+                prompt_len=prompt_len,
+                allocated_len=pending.cache_lease.cached_len,
             )
             reqs.append(req)
 
