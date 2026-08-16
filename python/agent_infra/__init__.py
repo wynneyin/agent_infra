@@ -1,5 +1,6 @@
 """Public API for the engine-neutral Agent Infra control plane."""
 
+from .analysis import TraceAnalysis, analyze_trace, longest_common_prefix
 from .contracts import (
     AgentMetadata,
     AgentPrompt,
@@ -31,8 +32,11 @@ __all__ = [
     "ContextType",
     "SharingScope",
     "TRACE_SCHEMA_VERSION",
+    "TraceAnalysis",
     "TraceFormatError",
+    "analyze_trace",
     "barrier_positions",
+    "longest_common_prefix",
     "normalize_agent_prompt",
     "prompt_from_dict",
     "prompt_to_dict",

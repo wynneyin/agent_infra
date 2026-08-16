@@ -158,10 +158,10 @@
 - Create: `tests/agent_infra/test_trace_cli.py`
 - Create: `benchmark/traces/agent_prefix_smoke.jsonl`
 
-- [ ] 写失败测试，构造两步同 Session trace，断言 exact common prefix 被计入 `ideal_session_reuse_tokens`。
-- [ ] 写失败测试，构造两个 Agent：相同 GLOBAL/TOOLSET prefix 可计入 `ideal_cross_agent_reuse_tokens`，SESSION/PRIVATE 尾部不可计入。
-- [ ] 写失败测试，断言 token 相同但 sharing domain 不同不能跨 Agent 复用。
-- [ ] 写失败测试，断言分析结果至少包含：
+- [x] 写失败测试，构造两步同 Session trace，断言 exact common prefix 被计入 `ideal_session_reuse_tokens`。
+- [x] 写失败测试，构造两个 Agent：相同 GLOBAL/TOOLSET prefix 可计入 `ideal_cross_agent_reuse_tokens`，SESSION/PRIVATE 尾部不可计入。
+- [x] 写失败测试，断言 token 相同但 sharing domain 不同不能跨 Agent 复用。
+- [x] 写失败测试，断言分析结果至少包含：
 
   ```text
   request_count
@@ -171,7 +171,7 @@
   ideal_cross_agent_reuse_tokens
   ```
 
-- [ ] 写 CLI 失败测试，执行：
+- [x] 写 CLI 失败测试，执行：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m agent_infra.trace_cli benchmark/traces/agent_prefix_smoke.jsonl --json
@@ -179,10 +179,10 @@
 
   并断言 stdout 是稳定 JSON。
 
-- [ ] 实现 `longest_common_prefix()`、共享边界检查、`analyze_trace()` 和 CLI。
-- [ ] 分析器只报告“理论可复用上界”，不得把它表述为真实 KV cache hit。
-- [ ] 添加最小 smoke trace：两个 Agent 共享 system/tools，各自包含 session-private 尾部。
-- [ ] 重跑分析器和 CLI 测试，预期全部通过。
+- [x] 实现 `longest_common_prefix()`、共享边界检查、`analyze_trace()` 和 CLI。
+- [x] 分析器只报告“理论可复用上界”，不得把它表述为真实 KV cache hit。
+- [x] 添加最小 smoke trace：两个 Agent 共享 system/tools，各自包含 session-private 尾部。
+- [x] 重跑分析器和 CLI 测试，预期全部通过。
 
 **Acceptance:** 在尚未实现 Prefix Cache 时，项目已经能量化 Agent trace 的 baseline prefill 成本、Session 内复用潜力和跨 Agent 授权共享潜力。
 
