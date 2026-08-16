@@ -26,11 +26,11 @@
 
 - Modify: `docs/superpowers/specs/2026-08-16-agent-aware-shared-prefix-cache-design.md`
 
-- [ ] 将文档标题和项目描述改为 Agent Infra，并把现有 `aios` 明确标成 legacy inference adapter，而不是控制面包名。
-- [ ] 将 `AgentPrompt.token_ids` 从 `torch.Tensor` 改为 `tuple[int, ...]`，说明 adapter 负责 tensor 转换。
-- [ ] 将纯控制面模块位置改为 `python/agent_infra/`；保留需要接触 GPU 的模块位于 `python/aios/`。
-- [ ] 将文档状态改为“已批准，分阶段实现中”，更新适用基线为当前 `main`。
-- [ ] 审查文档中的 GPU 测试要求：GPU 测试仍保留为最终验收项，但不得阻塞本阶段 CPU contract 验收。
+- [x] 将文档标题和项目描述改为 Agent Infra，并把现有 `aios` 明确标成 legacy inference adapter，而不是控制面包名。
+- [x] 将 `AgentPrompt.token_ids` 从 `torch.Tensor` 改为 `tuple[int, ...]`，说明 adapter 负责 tensor 转换。
+- [x] 将纯控制面模块位置改为 `python/agent_infra/`；保留需要接触 GPU 的模块位于 `python/aios/`。
+- [x] 将文档状态改为“已批准，分阶段实现中”，更新适用基线为当前 `main`。
+- [x] 审查文档中的 GPU 测试要求：GPU 测试仍保留为最终验收项，但不得阻塞本阶段 CPU contract 验收。
 
 **Acceptance:** 长期设计和实现计划对包边界、token 表示、GPU 依赖的描述一致。
 

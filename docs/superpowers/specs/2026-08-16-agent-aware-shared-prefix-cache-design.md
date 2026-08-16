@@ -1,19 +1,19 @@
-# AIOS Agent-aware Shared Prefix Cache 总纲
+# Agent Infra：Agent-aware Shared Prefix Cache 总纲
 
-- 状态：待用户审阅
+- 状态：已批准，分阶段实现中
 - 日期：2026-08-16
-- 适用代码基线：`master` at `ccfb7c6`
+- 适用代码基线：`main` at `f5c2b63`
 - 实现原则：先建立可验证的 Prefix KV 共享基线，再引入 Agent 语义策略；不修改 Attention/CUDA kernel
 
 ## 1. 文档用途
 
-本文档是 AIOS 实现 Agent-aware Shared Prefix Cache 的长期指导文件。后续的实现计划、代码评审、测试和性能报告均以本文档为准。
+本文档是 Agent Infra 实现 Agent-aware Shared Prefix Cache 的长期指导文件。后续的实现计划、代码评审、测试和性能报告均以本文档为准。
 
 本文档完成四件事：
 
 1. 定义 Agent 多轮推理中要解决的 KV Cache 问题。
 2. 将“语义价值感知的 KV 保留”和“受控的跨 Agent KV 共享”定义为两个可独立验收的贡献点。
-3. 给出与当前 AIOS 解耦的模块边界与必要的集成点。
+3. 给出与当前推理引擎解耦的模块边界与必要的集成点。
 4. 将实现拆分为可逐项完成、测试和回滚的小任务。
 
 ## 2. 问题定义
@@ -33,7 +33,7 @@ ASSISTANT_HISTORY
 
 模型生成 tool call 后，Agent 会暂停 LLM 推理、执行工具，然后将工具结果追加到上下文中发起下一次调用。相邻两次调用通常共享大量 token prefix。
 
-### 2.2 当前 AIOS 的差距
+### 2.2 当前推理引擎的差距
 
 当前实现没有可用的 Prefix Cache 执行路径：
 
@@ -144,7 +144,7 @@ GLOBAL
 
 ### 6.1 Agent 与 Prompt Contract
 
-建议新增 `python/aios/agent/contracts.py`：
+纯控制面 contract 位于 `python/agent_infra/contracts.py`，不依赖 `torch` 或当前推理引擎：
 
 ```python
 class ContextType(Enum):
@@ -188,16 +188,18 @@ class ContextSpan:
 
 @dataclass(frozen=True)
 class AgentPrompt:
-    token_ids: torch.Tensor
+    token_ids: tuple[int, ...]
     spans: tuple[ContextSpan, ...]
     metadata: AgentMetadata
 ```
 
 MVP 要求 `AgentPrompt` 提供已确定的 token IDs 和 token span。这避免底层 cache 根据渲染后的字符串猜测 System/Tool/Reasoning 边界。
 
+`AgentPrompt` 使用不可变的 Python tuple 作为控制面表示。后续 `python/aios/` adapter 在请求进入 legacy inference engine 时才将 token IDs 转为 CPU tensor；Agent contract、trace 分析和 cache policy 因此可在无 GPU、无 PyTorch 的环境中独立测试。
+
 Span 校验规则：
 
-- `token_ids` 必须是 CPU tensor。
+- `token_ids` 必须是非空的非负整数 tuple。
 - `token_ids` 至少包含一个 token。
 - Span 按 `start_token` 排序，不重叠，不越界。
 - Span 必须覆盖全部 prompt token；未知部分由调用方显式标记 `UNKNOWN`。
@@ -281,9 +283,24 @@ Block metadata 使用 CPU integer tuple 保存物理 slot ID，不在 Python 对
 
 ## 7. 模块设计
 
+### 7.0 包边界
+
+模块按依赖方向分为两层：
+
+```text
+python/agent_infra/          纯 Python 控制面
+  contracts / prompt / trace / policy / metrics
+              │
+              ▼ 单向 adapter
+python/aios/                 legacy inference engine 集成层
+  tensor conversion / scheduler / page table / GPU KV pool
+```
+
+`agent_infra` 不得 import `aios`、`torch`、FlashInfer 或 Triton。当前引擎可以通过 adapter 使用控制面 contract，但控制面不能反向依赖引擎。涉及物理 KV slot、page table 和 forward execution 的实现继续位于 `python/aios/`。
+
 ### 7.1 `AgentPromptValidator`
 
-位置：`python/aios/agent/prompt.py`
+位置：`python/agent_infra/prompt.py`
 
 职责：
 
@@ -296,7 +313,7 @@ Block metadata 使用 CPU integer tuple 保存物理 slot ID，不在 Python 对
 
 ### 7.2 `SessionActivityTracker`
 
-位置：`python/aios/agent/session.py`
+位置：`python/agent_infra/session.py`
 
 职责：
 
@@ -798,7 +815,7 @@ Cross-agent hit tokens
 - 多 Agent 共享 System/Tools，私有尾部不共享。
 - 小 cache 容量下触发可重复的 eviction。
 
-GPU 测试在无 CUDA 环境中明确 skip，CPU 测试不得因 GPU 缺失而 skip。
+GPU 测试是最终功能验收项，在无 CUDA 环境中明确 skip，不阻塞前置的 CPU contract、trace、index 和 policy 阶段；CPU 测试不得因 GPU 缺失而 skip。
 
 ## 13. 风险与缓解
 
