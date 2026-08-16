@@ -44,9 +44,9 @@
 - Create: `python/agent_infra/contracts.py`
 - Create: `tests/agent_infra/test_contracts.py`
 
-- [ ] 写失败测试，断言 `ContextType` 和 `SharingScope` 的稳定字符串值。
-- [ ] 写失败测试，断言 `AgentMetadata`、`ContextSpan`、`AgentPrompt` 均不可变，且 prompt 使用 tuple 保存 token。
-- [ ] 运行：
+- [x] 写失败测试，断言 `ContextType` 和 `SharingScope` 的稳定字符串值。
+- [x] 写失败测试，断言 `AgentMetadata`、`ContextSpan`、`AgentPrompt` 均不可变，且 prompt 使用 tuple 保存 token。
+- [x] 运行：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m pytest tests/agent_infra/test_contracts.py -q
@@ -54,7 +54,7 @@
 
   预期：因 `agent_infra` 尚不存在而失败。
 
-- [ ] 最小实现以下 public contract：
+- [x] 最小实现以下 public contract：
 
   ```python
   class ContextType(str, Enum): ...
@@ -83,8 +83,8 @@
       metadata: AgentMetadata
   ```
 
-- [ ] 从 `agent_infra.__init__` 导出上述类型，并定义显式 `__all__`。
-- [ ] 重跑定向测试，预期全部通过。
+- [x] 从 `agent_infra.__init__` 导出上述类型，并定义显式 `__all__`。
+- [x] 重跑定向测试，预期全部通过。
 
 **Acceptance:** 不安装或导入 `torch` 也能构造、比较和序列化 Agent 请求的基础数据。
 
