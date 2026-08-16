@@ -1,6 +1,15 @@
 """Public API for the engine-neutral Agent Infra control plane."""
 
 from .analysis import TraceAnalysis, analyze_trace, longest_common_prefix
+from .cache import (
+    BlockKey,
+    CacheLease,
+    CacheNamespace,
+    InsertResult,
+    SharedKVBlock,
+    SharedPrefixIndex,
+    build_block_hashes,
+)
 from .contracts import (
     AgentMetadata,
     AgentPrompt,
@@ -28,14 +37,21 @@ __all__ = [
     "AgentMetadata",
     "AgentPrompt",
     "AgentPromptValidationError",
+    "BlockKey",
+    "CacheLease",
+    "CacheNamespace",
     "ContextSpan",
     "ContextType",
+    "InsertResult",
+    "SharedKVBlock",
+    "SharedPrefixIndex",
     "SharingScope",
     "TRACE_SCHEMA_VERSION",
     "TraceAnalysis",
     "TraceFormatError",
     "analyze_trace",
     "barrier_positions",
+    "build_block_hashes",
     "longest_common_prefix",
     "normalize_agent_prompt",
     "prompt_from_dict",

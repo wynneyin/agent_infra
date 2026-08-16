@@ -100,16 +100,16 @@
       def check_integrity(self) -> None: ...
   ```
 
-- [ ] 写失败测试：相同 namespace/token/barrier 生成稳定 hash；model/layout/domain 任一变化均 miss。
-- [ ] 写失败测试：exact、partial、none 三种 lookup；full prompt hit 只返回 `len(tokens)-1`。
-- [ ] 写失败测试：SESSION barrier 自动包含 `agent_id/session_id`；两个 Agent 即使手写相同 domain 也不能命中 SESSION tail。
-- [ ] 写失败测试：PRIVATE span 起点截断 cacheable length，后续 token 不插入 index。
-- [ ] 写失败测试：acquire/release 对称修改 ref count；重复 insert 返回 duplicate slot 且保留 canonical slot。
-- [ ] 写失败测试：父子 hash 关系、slot 唯一所有权与错误 lease 均由 `check_integrity()`/`release()` 检测。
-- [ ] 运行定向测试，确认因模块不存在而失败。
-- [ ] 使用规范化 namespace + parent hash + token id + scope barrier 的 SHA-256 hash chain 实现最小 index。
-- [ ] block 保存 token/key 用于 hash collision 防御；slot metadata 只使用 CPU int。
-- [ ] 重跑定向测试，预期通过。
+- [x] 写失败测试：相同 namespace/token/barrier 生成稳定 hash；model/layout/domain 任一变化均 miss。
+- [x] 写失败测试：exact、partial、none 三种 lookup；full prompt hit 只返回 `len(tokens)-1`。
+- [x] 写失败测试：SESSION barrier 自动包含 `agent_id/session_id`；两个 Agent 即使手写相同 domain 也不能命中 SESSION tail。
+- [x] 写失败测试：PRIVATE span 起点截断 cacheable length，后续 token 不插入 index。
+- [x] 写失败测试：acquire/release 对称修改 ref count；重复 insert 返回 duplicate slot 且保留 canonical slot。
+- [x] 写失败测试：父子 hash 关系、slot 唯一所有权与错误 lease 均由 `check_integrity()`/`release()` 检测。
+- [x] 运行定向测试，确认因模块不存在而失败。
+- [x] 使用规范化 namespace + parent hash + token id + scope barrier 的 SHA-256 hash chain 实现最小 index。
+- [x] block 保存 token/key 用于 hash collision 防御；slot metadata 只使用 CPU int。
+- [x] 重跑定向测试，预期通过。
 
 **Acceptance:** 纯 CPU index 能安全识别共享前缀、保护活跃引用、合并重复物理 slot，并严格执行 Agent/Session/Private 隔离。
 
