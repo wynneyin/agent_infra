@@ -130,13 +130,13 @@ Eviction Policy Overhead
 运行 CPU 测试：
 
 ```bash
-PYTHONPATH=python /opt/anaconda3/bin/python3 -m pytest tests/agent_infra -q
+PYTHONPATH=python python3 -m pytest tests/agent_infra -q
 ```
 
 分析内置 smoke trace：
 
 ```bash
-PYTHONPATH=python /opt/anaconda3/bin/python3 \
+PYTHONPATH=python python3 \
   -m agent_infra.trace_cli \
   benchmark/traces/agent_prefix_smoke.jsonl \
   --json

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -126,6 +127,47 @@ def test_context_change_without_scope_or_domain_change_is_not_a_barrier() -> Non
     )
 
     assert barrier_positions(prompt) == (0,)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("token_ids", [10, 11, 12, 13], "token_ids must be a tuple"),
+        ("spans", [_span(0, 4)], "spans must be a tuple"),
+        ("context_type", "system", "invalid context_type at span 0"),
+        ("sharing_scope", "global", "invalid sharing_scope at span 0"),
+        ("sharing_domain", 123, "sharing_domain must be a string at span 0"),
+    ],
+)
+def test_mutable_or_mistyped_contract_fields_are_rejected(
+    field: str, value: Any, message: str
+) -> None:
+    prompt = _prompt()
+    if field in {"token_ids", "spans"}:
+        prompt = replace(prompt, **{field: value})
+    else:
+        prompt = replace(prompt, spans=(replace(prompt.spans[0], **{field: value}),))
+
+    with pytest.raises(AgentPromptValidationError, match=message):
+        validate_agent_prompt(prompt)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("agent_id", "", "agent_id must be a non-empty string"),
+        ("session_id", "", "session_id must be a non-empty string"),
+        ("step_id", -1, "step_id must be a non-negative integer"),
+        ("phase", "", "phase must be a non-empty string"),
+        ("priority", "high", "priority must be an integer"),
+    ],
+)
+def test_invalid_metadata_is_rejected(field: str, value: Any, message: str) -> None:
+    prompt = _prompt()
+    prompt = replace(prompt, metadata=replace(prompt.metadata, **{field: value}))
+
+    with pytest.raises(AgentPromptValidationError, match=message):
+        normalize_agent_prompt(prompt)
 
 
 @pytest.mark.parametrize(
