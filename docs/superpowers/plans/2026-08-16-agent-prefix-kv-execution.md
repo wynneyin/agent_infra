@@ -303,16 +303,16 @@
   def prefix_cache_metrics(self) -> dict[str, int | float]: ...
   ```
 
-- [ ] 写失败测试：AgentPrompt 转成 CPU torch tensor且保留 contract；普通 prompt 产生 `agent_prompt=None`。
-- [ ] 写失败测试：混合 prompt 类型、数量不匹配的 sampling params、未知 policy 均 fail fast。
-- [ ] 使用两个连续 Scheduler 实例模拟两次 `generate()`：第一次完成后第二次 exact prompt 命中 `len(prompt)-1`，CacheManager 对象和 physical slot 相同。
-- [ ] 写失败测试：显式 reset 后第三次调用恢复 cold miss；metrics 记录 query/hit/miss/insert/evict。
-- [ ] 写失败测试：cache 开关关闭时相同输入两次仍然 cold，并且请求结束后 allocator 全部空闲。
-- [ ] 运行定向测试，确认红灯。
-- [ ] LLM 初始化一次持久 CacheManager；每次 generate 仅重建 request TableManager/Scheduler。
-- [ ] `Engine.reset_page_table()` 保留，明确它只清 request mapping；不要重建 CacheManager 或 Prefix Index。
-- [ ] LLM loop 使用 `try/except`，异常时 `scheduler.abort_all()` 后原样抛出。
-- [ ] 重跑全部 CPU 测试，预期通过。
+- [x] 写失败测试：AgentPrompt 转成 CPU torch tensor且保留 contract；普通 prompt 产生 `agent_prompt=None`。
+- [x] 写失败测试：混合 prompt 类型、数量不匹配的 sampling params、未知 policy 均 fail fast。
+- [x] 使用两个连续 Scheduler 实例模拟两次 `generate()`：第一次完成后第二次 exact prompt 命中 `len(prompt)-1`，CacheManager 对象和 physical slot 相同。
+- [x] 写失败测试：显式 reset 后第三次调用恢复 cold miss；metrics 记录 query/hit/miss/insert/evict。
+- [x] 写失败测试：cache 开关关闭时相同输入两次仍然 cold，并且请求结束后 allocator 全部空闲。
+- [x] 运行定向测试，确认红灯。
+- [x] LLM 初始化一次持久 CacheManager；每次 generate 仅重建 request TableManager/Scheduler。
+- [x] `Engine.reset_page_table()` 保留，明确它只清 request mapping；不要重建 CacheManager 或 Prefix Index。
+- [x] LLM loop 使用 `try/except`，异常时 `scheduler.abort_all()` 后原样抛出。
+- [x] 重跑全部 CPU 测试，预期通过。
 
 **Acceptance:** 同一长期 LLM/CacheManager 的两个请求周期可真实复用同一组物理 KV slot；显式 reset 和 cache-off 均恢复 cold 行为。
 

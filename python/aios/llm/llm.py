@@ -7,12 +7,19 @@ import torch
 from huggingface_hub import snapshot_download
 from transformers import AutoConfig, AutoTokenizer
 
+from agent_infra import AgentPrompt, CacheNamespace
+
 from ..core import SamplingParams
 from ..engine.engine import Engine
 from ..models import ModelConfig
 from ..scheduler import CacheManager
 from ..scheduler.scheduler import Scheduler
 from ..scheduler.table import TableManager
+from .input import (
+    create_cache_policy,
+    normalize_generate_inputs,
+    normalize_sampling_params,
+)
 
 
 def _resolve_model_path(model_path: str) -> str:
@@ -29,6 +36,17 @@ class LLM:
         self.max_running_reqs = int(kwargs.get("max_running_reqs", 16))
         self.enable_cuda_graph = bool(
             kwargs.get("enable_cuda_graph", kwargs.get("cuda_graph", False))
+        )
+        self.enable_agent_prefix_cache = bool(
+            kwargs.get("enable_agent_prefix_cache", False)
+        )
+        self.agent_cache_policy = str(kwargs.get("agent_cache_policy", "lru"))
+        session_tau_seconds = float(
+            kwargs.get("agent_cache_session_tau_seconds", 300.0)
+        )
+        eviction_policy, session_tracker = create_cache_policy(
+            self.agent_cache_policy,
+            session_tau_seconds=session_tau_seconds,
         )
 
         model_path = _resolve_model_path(model_path)
@@ -63,41 +81,47 @@ class LLM:
         self.max_seq_len = self.engine.max_seq_len
         self.graph_runner = self.engine.graph_runner
         self.cache_manager = CacheManager(
-            self.engine.num_pages, self.engine.ctx.page_size, self.page_table
+            self.engine.num_pages,
+            self.engine.ctx.page_size,
+            self.page_table,
+            enable_prefix_cache=self.enable_agent_prefix_cache,
+            cache_namespace=CacheNamespace(
+                model_fingerprint=os.path.realpath(model_path),
+                adapter_id=None,
+                kv_dtype=str(dtype),
+                rope_fingerprint=(
+                    f"theta={config.rope_theta};max={config.max_position_embeddings}"
+                ),
+            )
+            if self.enable_agent_prefix_cache
+            else None,
+            eviction_policy=eviction_policy,
+            session_tracker=session_tracker,
         )
 
     def close(self) -> None:
         self.engine.shutdown()
         self.graph_runner = None
 
+    def reset_prefix_cache(self) -> None:
+        self.cache_manager.reset_prefix_cache()
+
+    def prefix_cache_metrics(self) -> dict[str, int | float]:
+        return self.cache_manager.metrics_snapshot()
+
     @torch.no_grad()
     def generate(
         self,
-        prompts: List[str] | List[List[int]],
+        prompts: List[str] | List[List[int]] | List[AgentPrompt],
         sampling_params: SamplingParams | List[SamplingParams] | None = None,
         max_running_reqs: int | None = None,
         prefill_token_budget: int | None = None,
         debug_scheduler: bool = False,
     ) -> List[dict]:
         """Continuous-batching generation with flat varlen prefill (lesson 8)."""
-        if sampling_params is None:
-            sampling_params = SamplingParams()
-        if isinstance(sampling_params, SamplingParams):
-            params_list = [sampling_params] * len(prompts)
-        else:
-            params_list = sampling_params
-
-        all_input_ids: List[torch.Tensor] = []
-        for prompt in prompts:
-            if isinstance(prompt, str):
-                messages = [{"role": "user", "content": prompt}]
-                text = self.tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
-                )
-                ids = self.tokenizer.encode(text, return_tensors="pt")[0]
-            else:
-                ids = torch.tensor(prompt)
-            all_input_ids.append(ids)
+        normalized = normalize_generate_inputs(prompts, self.tokenizer)
+        all_input_ids = normalized.input_ids
+        params_list = normalize_sampling_params(len(prompts), sampling_params)
 
         if max_running_reqs is None:
             max_running_reqs = min(len(prompts), self.max_running_reqs)
@@ -125,24 +149,30 @@ class LLM:
             prefill_token_budget=prefill_token_budget,
             graph_runner=self.graph_runner,
         )
-        for ids, sp in zip(all_input_ids, params_list):
-            scheduler.add_request(ids, sp)
+        for ids, sp, agent_prompt in zip(
+            all_input_ids, params_list, normalized.agent_prompts
+        ):
+            scheduler.add_request(ids, sp, agent_prompt=agent_prompt)
 
         iter_idx = 0
-        with torch.cuda.stream(self.stream):
-            while scheduler.has_work:
-                forward_input = scheduler.schedule_next_batch()
-                if forward_input is None:
-                    break
-                batch = forward_input.batch
-                batch.input_ids = table_manager.token_pool[forward_input.input_tuple]
-                next_tokens = self.engine.forward_batch(
-                    batch, forward_input.sample_args
-                )
-                scheduler.process_batch_output(forward_input, next_tokens)
-                if debug_scheduler:
-                    print(f"[{iter_idx}] {scheduler.debug_state(batch)}")
-                iter_idx += 1
+        try:
+            with torch.cuda.stream(self.stream):
+                while scheduler.has_work:
+                    forward_input = scheduler.schedule_next_batch()
+                    if forward_input is None:
+                        break
+                    batch = forward_input.batch
+                    batch.input_ids = table_manager.token_pool[forward_input.input_tuple]
+                    next_tokens = self.engine.forward_batch(
+                        batch, forward_input.sample_args
+                    )
+                    scheduler.process_batch_output(forward_input, next_tokens)
+                    if debug_scheduler:
+                        print(f"[{iter_idx}] {scheduler.debug_state(batch)}")
+                    iter_idx += 1
+        except Exception:
+            scheduler.abort_all()
+            raise
 
         return scheduler.collect_results(self.tokenizer)
 
