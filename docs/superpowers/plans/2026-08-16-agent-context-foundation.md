@@ -195,27 +195,27 @@
 - Modify: `README.md`
 - Modify: `docs/superpowers/specs/2026-08-16-agent-aware-shared-prefix-cache-design.md`
 
-- [ ] README 增加“当前实现进度”，标明已完成 Agent Contract/trace baseline，Prefix KV 尚未接入，避免把规划写成已实现能力。
-- [ ] 总纲中勾勒下一批工作：engine adapter metadata propagation、PageAllocator 解耦、cache-off 回归测试。
-- [ ] 运行完整 CPU 测试：
+- [x] README 增加“当前实现进度”，标明已完成 Agent Contract/trace baseline，Prefix KV 尚未接入，避免把规划写成已实现能力。
+- [x] 总纲中勾勒下一批工作：engine adapter metadata propagation、PageAllocator 解耦、cache-off 回归测试。
+- [x] 运行完整 CPU 测试：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m pytest tests/agent_infra -q
   ```
 
-- [ ] 运行 smoke trace：
+- [x] 运行 smoke trace：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m agent_infra.trace_cli benchmark/traces/agent_prefix_smoke.jsonl --json
   ```
 
-- [ ] 检查包不依赖 GPU：
+- [x] 检查包不依赖 GPU：
 
   ```bash
   PYTHONPATH=python /usr/bin/python3 -c "import agent_infra; print(agent_infra.AgentPrompt)"
   ```
 
-- [ ] 检查只修改本计划范围内文件，未带入根工作区现有的用户改动。
+- [x] 检查只修改本计划范围内文件，未带入根工作区现有的用户改动。
 
 **Acceptance:** 全部 CPU 测试通过；smoke trace 输出稳定指标；`agent_infra` 可在无 torch 的系统 Python 中导入；README 对已实现与规划的表述准确。
 

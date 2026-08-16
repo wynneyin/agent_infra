@@ -544,6 +544,23 @@ agent_cache_cross_agent_weight: float = 0.10
 
 以下顺序是强依赖顺序。每个阶段都必须独立测试和评审，未通过验收不进入下一阶段。
 
+### 当前里程碑：Agent Context Foundation
+
+已完成：
+
+- 独立的 `python/agent_infra/` 纯 Python control plane package。
+- 不可变 Agent request contract、span/scope/domain 校验和 priority normalization。
+- 严格的 trace JSONL codec 与 smoke workload。
+- 同 Session 与跨 Agent exact-prefix 理论复用上界分析。
+
+尚未完成且不得表述为已有能力：
+
+- `LLM → PendingReq → Req` 的 metadata adapter。
+- 跨 `generate()` 存活的物理 Prefix KV Cache。
+- 实际 cache hit、Scheduler prefill 跳过和 Agent-aware eviction。
+
+下一批按顺序完成 cache-off 回归测试、engine adapter metadata propagation 和 PageAllocator 解耦，再进入内容寻址 Prefix Index。
+
 ### Phase 0：基线与测试骨架
 
 #### 0.1 固化当前行为

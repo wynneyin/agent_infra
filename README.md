@@ -118,6 +118,43 @@ Eviction Policy Overhead
 - 不修改 Attention 和 CUDA kernel。
 - 不在第一版实现 CPU KV offload 和跨机器 KV 共享。
 
+## 当前实现进度
+
+第一批 Agent Context Foundation 已落地，当前可以在不加载模型、不依赖 GPU 的环境中完成：
+
+- 用不可变 `AgentPrompt` 描述 token、Agent/Session/Step metadata 和语义 span。
+- 在请求进入推理引擎前检查 span 的完整覆盖、共享范围单调收紧和 domain barrier。
+- 使用严格、可版本化的 JSONL 保存和回放 Agent trace。
+- 计算同 Session 与跨 Agent 的 exact-prefix 理论复用上界，为后续真实 KV 命中提供 baseline。
+
+运行 CPU 测试：
+
+```bash
+PYTHONPATH=python /opt/anaconda3/bin/python3 -m pytest tests/agent_infra -q
+```
+
+分析内置 smoke trace：
+
+```bash
+PYTHONPATH=python /opt/anaconda3/bin/python3 \
+  -m agent_infra.trace_cli \
+  benchmark/traces/agent_prefix_smoke.jsonl \
+  --json
+```
+
+当前 smoke trace 包含两个 Agent 共享 System/Tools，以及一个 Session 内逐步增长的 Prompt。分析结果为 16 个 baseline prefill token、5 个同 Session 理论复用 token、4 个跨 Agent 授权复用 token，理想 effective prefill 为 7。这里报告的是离线理论上界，不是已经发生的 KV Cache hit。
+
+| Agent Infra 能力 | 状态 |
+| --- | --- |
+| Engine-neutral Agent Contract | 已实现 |
+| Span / Scope / Domain 校验 | 已实现 |
+| Agent Trace JSONL | 已实现 |
+| Prefix 复用潜力分析 | 已实现 |
+| Engine metadata adapter | 下一批实现 |
+| 跨请求 Prefix KV Cache | 规划中 |
+| 受控跨 Agent KV 共享 | 规划中 |
+| Agent-aware Eviction | 规划中 |
+
 ## 当前基线
 
 仓库中已有一个可运行的 vLLM-like 推理引擎基线，用于承载后续 Agent 基础设施实验。
@@ -131,9 +168,6 @@ Eviction Policy Overhead
 | Fused Layers | 已具备 |
 | CUDA Graph Decode | 已具备 |
 | Sampling | 已具备 |
-| 跨请求 Prefix Cache | 设计完成，待实现 |
-| 受控跨 Agent 共享 | 设计完成，待实现 |
-| Agent-aware Eviction | 设计完成，待实现 |
 
 当前 API 和内部数据结构仍在调整。这个项目暂不作为生产级 serving 系统使用。
 
@@ -229,4 +263,4 @@ Tool 完成后，系统可以在下一轮请求到来前将 KV 预取回 GPU，�
 
 ## 项目状态
 
-项目当前处于设计完成、进入分阶段实现的时期。近期工作是 Phase 0 和 Phase 1：固化基线行为，建立 Agent trace，并将 Agent request contract 传递到 Scheduler。
+项目已完成第一批纯 CPU 控制面基础。下一批工作是建立 cache-off 回归测试，将可选 Agent metadata 通过 adapter 传递到现有 Scheduler，并解耦 Page Allocator；这些步骤通过验收后再实现内容寻址 Prefix Index。
