@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, List, NamedTuple, Tuple, TypeAlias
 
 import torch
 
-from ..attention import BaseAttnBackend
 from ..core import Batch, Req, SamplingParams
 from .cache import CacheManager
 from .common import PendingReq
@@ -13,6 +12,7 @@ from .prefill import PrefillManager
 from .table import TableManager
 
 if TYPE_CHECKING:
+    from aios.attention import BaseAttnBackend
     from aios.engine.graph import GraphRunner
     from aios.engine.sample import BatchSamplingArgs, Sampler
 
@@ -171,7 +171,11 @@ class Scheduler:
 
 def _make_positions(batch: Batch, device: torch.device) -> torch.Tensor:
     needed_size = sum(req.extend_len for req in batch.padded_reqs)
-    indices_host = torch.empty(needed_size, dtype=torch.int32, pin_memory=True)
+    indices_host = torch.empty(
+        needed_size,
+        dtype=torch.int32,
+        pin_memory=device.type == "cuda",
+    )
     offset = 0
     for req in batch.padded_reqs:
         length = req.extend_len
@@ -186,7 +190,11 @@ def _make_positions(batch: Batch, device: torch.device) -> torch.Tensor:
 
 
 def _make_input_tuple(batch: Batch, device: torch.device) -> Indice2D:
-    mapping_host = torch.empty(len(batch.positions), dtype=torch.int64, pin_memory=True)
+    mapping_host = torch.empty(
+        len(batch.positions),
+        dtype=torch.int64,
+        pin_memory=device.type == "cuda",
+    )
     offset = 0
     for req in batch.padded_reqs:
         length = req.extend_len
@@ -197,12 +205,14 @@ def _make_input_tuple(batch: Batch, device: torch.device) -> Indice2D:
 
 def _make_write_tuple(batch: Batch, device: torch.device) -> Indice2D:
     mapping_host = torch.tensor(
-        [req.table_idx for req in batch.reqs], dtype=torch.int64, pin_memory=True
+        [req.table_idx for req in batch.reqs],
+        dtype=torch.int64,
+        pin_memory=device.type == "cuda",
     )
     positions_host = torch.tensor(
         [req.device_len if req.can_decode else -1 for req in batch.reqs],
         dtype=torch.int64,
-        pin_memory=True,
+        pin_memory=device.type == "cuda",
     )
     return (
         mapping_host.to(device, non_blocking=True),

@@ -79,7 +79,7 @@ class PrefillManager:
             prompt_len = pending.input_len
             device_ids = self.table_manager.token_pool[table_idx, :prompt_len]
             host_ids = pending.input_ids.to(torch.int32)
-            if not host_ids.is_pinned():
+            if device_ids.device.type == "cuda" and not host_ids.is_pinned():
                 host_ids = host_ids.pin_memory()
             device_ids.copy_(host_ids, non_blocking=True)
 

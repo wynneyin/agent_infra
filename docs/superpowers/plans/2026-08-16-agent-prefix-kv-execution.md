@@ -39,9 +39,9 @@
 - Produces: CPU 环境可导入的 `aios.core`、`aios.scheduler.cache`、`aios.scheduler.scheduler`。
 - Preserves: `from aios import LLM, Sampler, SamplingParams, clear_global_ctx` public names，通过 module `__getattr__` 延迟加载。
 
-- [ ] 写失败测试：无 `flashinfer` 时 `import aios.core` 和 `import aios.scheduler.scheduler` 成功。
-- [ ] 写失败测试：cache-off 的单请求 prefill 初始 `cached_len == 0`，positions 覆盖完整 prompt，请求完成后所有 page 回到 allocator。
-- [ ] 运行：
+- [x] 写失败测试：无 `flashinfer` 时 `import aios.core` 和 `import aios.scheduler.scheduler` 成功。
+- [x] 写失败测试：cache-off 的单请求 prefill 初始 `cached_len == 0`，positions 覆盖完整 prompt，请求完成后所有 page 回到 allocator。
+- [x] 运行：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m pytest tests/aios/test_import_boundaries.py tests/aios/test_scheduler_baseline.py -q
@@ -49,10 +49,10 @@
 
   预期：导入因现有 eager FlashInfer 路径失败，CPU Scheduler tensor helper 也可能因无 pinned-memory allocator 失败。
 
-- [ ] 将 `aios.__init__` 与 `aios.llm.__init__` 改为 lazy public export；仅类型注解使用的 Attention/Sampler/GraphRunner import 移入 `TYPE_CHECKING`。
-- [ ] 仅当目标 device 为 CUDA 时创建 pinned CPU tensor；CUDA 行为保持不变。
-- [ ] 实现测试用 FakeAttention/FakeSampler，直接验证真实 Scheduler/Page Table 行为，不 mock CacheManager。
-- [ ] 重跑定向测试，预期通过；再跑现有 `tests/agent_infra`，预期无回归。
+- [x] 将 `aios.__init__` 与 `aios.llm.__init__` 改为 lazy public export；仅类型注解使用的 Attention/Sampler/GraphRunner import 移入 `TYPE_CHECKING`。
+- [x] 仅当目标 device 为 CUDA 时创建 pinned CPU tensor；CUDA 行为保持不变。
+- [x] 实现测试用 FakeAttention/FakeSampler，直接验证真实 Scheduler/Page Table 行为，不 mock CacheManager。
+- [x] 重跑定向测试，预期通过；再跑现有 `tests/agent_infra`，预期无回归。
 
 **Acceptance:** 无 FlashInfer 的 CPU Python 可以导入并执行 Scheduler cache-off 路径；现有资源回收语义被测试固定。
 
