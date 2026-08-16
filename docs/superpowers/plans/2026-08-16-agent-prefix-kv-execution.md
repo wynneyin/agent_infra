@@ -155,16 +155,16 @@
       def snapshot(self) -> dict[str, int | float]: ...
   ```
 
-- [ ] 使用 fake clock 写失败测试：LRU 按最旧访问优先，并以 physical slot 稳定 tie-break。
-- [ ] 写失败测试：任何 `ref_count > 0` block 不进入 victim；index 只从无活跃引用的 leaf 开始回收，避免 orphan prefix。
-- [ ] 写失败测试：权重和不为 1 时 fail fast；各归一化分项处于 `[0, 1]`。
-- [ ] 写失败测试：在相同 recency 下，多 Agent 共享 System/Tool block 的 keep score 高于 cold Reasoning block；极端容量下两者最终都可淘汰。
-- [ ] 写失败测试：Session hotness 按 `exp(-age/tau)` 衰减，不使用 sleep。
-- [ ] 写失败测试：query/hit/miss/insert/evict/cross-agent counters 使用 snapshot 输出稳定字段。
-- [ ] 运行定向测试，确认红灯。
-- [ ] 实现 LRU、AgentAware config/policy、SessionActivityTracker 和 CacheMetrics，并注入 SharedPrefixIndex。
-- [ ] `SharedPrefixIndex.evict(size)` 每轮只对 `ref_count == 0` leaf 排序，释放后再重新计算新 leaf。
-- [ ] 重跑定向测试，预期通过。
+- [x] 使用 fake clock 写失败测试：LRU 按最旧访问优先，并以 physical slot 稳定 tie-break。
+- [x] 写失败测试：任何 `ref_count > 0` block 不进入 victim；index 只从无活跃引用的 leaf 开始回收，避免 orphan prefix。
+- [x] 写失败测试：权重和不为 1 时 fail fast；各归一化分项处于 `[0, 1]`。
+- [x] 写失败测试：在相同 recency 下，多 Agent 共享 System/Tool block 的 keep score 高于 cold Reasoning block；极端容量下两者最终都可淘汰。
+- [x] 写失败测试：Session hotness 按 `exp(-age/tau)` 衰减，不使用 sleep。
+- [x] 写失败测试：query/hit/miss/insert/evict/cross-agent counters 使用 snapshot 输出稳定字段。
+- [x] 运行定向测试，确认红灯。
+- [x] 实现 LRU、AgentAware config/policy、SessionActivityTracker 和 CacheMetrics，并注入 SharedPrefixIndex。
+- [x] `SharedPrefixIndex.evict(size)` 每轮只对 `ref_count == 0` leaf 排序，释放后再重新计算新 leaf。
+- [x] 重跑定向测试，预期通过。
 
 **Acceptance:** 同一 Prefix Index 可无 Scheduler 改动切换 LRU/Agent-aware，活跃 block 永不淘汰，victim 选择确定且可测试。
 

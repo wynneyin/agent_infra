@@ -17,6 +17,12 @@ from .contracts import (
     ContextType,
     SharingScope,
 )
+from .eviction import (
+    AgentAwareEvictionConfig,
+    AgentAwareEvictionPolicy,
+    LRUEvictionPolicy,
+)
+from .metrics import CacheMetrics
 from .prompt import (
     AgentPromptValidationError,
     barrier_positions,
@@ -32,17 +38,23 @@ from .trace import (
     read_trace,
     write_trace,
 )
+from .session import SessionActivityTracker
 
 __all__ = [
     "AgentMetadata",
+    "AgentAwareEvictionConfig",
+    "AgentAwareEvictionPolicy",
     "AgentPrompt",
     "AgentPromptValidationError",
     "BlockKey",
     "CacheLease",
+    "CacheMetrics",
     "CacheNamespace",
     "ContextSpan",
     "ContextType",
     "InsertResult",
+    "LRUEvictionPolicy",
+    "SessionActivityTracker",
     "SharedKVBlock",
     "SharedPrefixIndex",
     "SharingScope",

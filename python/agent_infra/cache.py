@@ -9,9 +9,12 @@ import hashlib
 import json
 import struct
 import time
+from typing import Protocol
 
 from .contracts import AgentPrompt, ContextSpan, ContextType, SharingScope
+from .metrics import CacheMetrics
 from .prompt import normalize_agent_prompt
+from .session import SessionActivityTracker
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class SharedKVBlock:
     created_at: float
     last_access_at: float
     access_count: int
+    recompute_cost: float = 1.0
     accessing_agents: set[str] = field(default_factory=set)
     accessing_sessions: set[tuple[str, str]] = field(default_factory=set)
     context_access_counts: dict[ContextType, int] = field(default_factory=dict)
@@ -71,6 +75,10 @@ class _BlockDescriptor:
     key: BlockKey
     block_hash: bytes
     context_type: ContextType
+
+
+class EvictionPolicy(Protocol):
+    def rank(self, blocks: Sequence[SharedKVBlock], now: float) -> list[bytes]: ...
 
 
 def build_block_hashes(
@@ -91,9 +99,21 @@ class SharedPrefixIndex:
         namespace: CacheNamespace,
         *,
         clock: Callable[[], float] = time.monotonic,
+        timer: Callable[[], float] = time.perf_counter,
+        eviction_policy: EvictionPolicy | None = None,
+        session_tracker: SessionActivityTracker | None = None,
+        metrics: CacheMetrics | None = None,
     ) -> None:
+        if eviction_policy is None:
+            from .eviction import LRUEvictionPolicy
+
+            eviction_policy = LRUEvictionPolicy()
         self.namespace = namespace
         self._clock = clock
+        self._timer = timer
+        self.eviction_policy = eviction_policy
+        self.session_tracker = session_tracker or SessionActivityTracker()
+        self.metrics = metrics or CacheMetrics()
         self._blocks: dict[bytes, SharedKVBlock] = {}
         self._slot_owners: dict[int, bytes] = {}
         self._active_leases: dict[int, CacheLease] = {}
@@ -105,11 +125,11 @@ class SharedPrefixIndex:
 
     @property
     def evictable_size(self) -> int:
-        return sum(block.ref_count == 0 for block in self._blocks.values())
+        return len(self._blocks) - len(self._protected_tree())
 
     @property
     def protected_size(self) -> int:
-        return sum(block.ref_count > 0 for block in self._blocks.values())
+        return len(self._protected_tree())
 
     @property
     def resident_slots(self) -> tuple[int, ...]:
@@ -123,6 +143,7 @@ class SharedPrefixIndex:
         return len(normalized.token_ids)
 
     def acquire(self, prompt: AgentPrompt) -> CacheLease:
+        lookup_started = self._timer()
         normalized = normalize_agent_prompt(prompt)
         reusable_limit = min(
             self.cacheable_length(normalized), max(0, len(normalized.token_ids) - 1)
@@ -139,9 +160,19 @@ class SharedPrefixIndex:
             matched.append((descriptor, block))
 
         if not matched:
+            self.metrics.record_query(
+                query_tokens=reusable_limit,
+                hit_tokens=0,
+            )
+            self.metrics.add_lookup_seconds(self._timer() - lookup_started)
             return CacheLease.empty()
 
         now = self._clock()
+        cross_agent_hits = sum(
+            bool(block.accessing_agents)
+            and normalized.metadata.agent_id not in block.accessing_agents
+            for _, block in matched
+        )
         for descriptor, block in matched:
             block.ref_count += 1
             self._record_access(block, normalized, descriptor.context_type, now)
@@ -155,6 +186,12 @@ class SharedPrefixIndex:
             lease_id=lease_id,
         )
         self._active_leases[lease_id] = lease
+        self.metrics.record_query(
+            query_tokens=reusable_limit,
+            hit_tokens=len(matched),
+            cross_agent_hit_tokens=cross_agent_hits,
+        )
+        self.metrics.add_lookup_seconds(self._timer() - lookup_started)
         return lease
 
     def release(self, lease: CacheLease) -> None:
@@ -218,10 +255,12 @@ class SharedPrefixIndex:
                 )
             inserted_tokens += 1
 
-        return InsertResult(
+        result = InsertResult(
             inserted_tokens=inserted_tokens,
             duplicate_slots=tuple(duplicate_slots),
         )
+        self.metrics.record_insert(inserted_tokens)
+        return result
 
     def evict(self, size: int) -> tuple[int, ...]:
         if size < 0:
@@ -235,11 +274,13 @@ class SharedPrefixIndex:
             ]
             if not leaves:
                 break
-            victim = min(
-                leaves,
-                key=lambda block: (block.last_access_at, block.physical_slot),
-            )
-            evicted.append(self._remove_leaf(victim.block_hash))
+            policy_started = self._timer()
+            ranked = self.eviction_policy.rank(leaves, self._clock())
+            self.metrics.add_policy_seconds(self._timer() - policy_started)
+            if not ranked:
+                break
+            evicted.append(self._remove_leaf(ranked[0]))
+        self.metrics.record_evict(len(evicted))
         return tuple(evicted)
 
     def reset(self) -> tuple[int, ...]:
@@ -324,6 +365,11 @@ class SharedPrefixIndex:
         block.accessing_sessions.add(
             (prompt.metadata.agent_id, prompt.metadata.session_id)
         )
+        self.session_tracker.touch(
+            prompt.metadata.agent_id,
+            prompt.metadata.session_id,
+            now,
+        )
         block.context_access_counts[context_type] = (
             block.context_access_counts.get(context_type, 0) + 1
         )
@@ -342,6 +388,21 @@ class SharedPrefixIndex:
         del self._slot_owners[block.physical_slot]
         del self._blocks[block_hash]
         return block.physical_slot
+
+    def _protected_tree(self) -> set[bytes]:
+        protected = {
+            block_hash
+            for block_hash, block in self._blocks.items()
+            if block.ref_count > 0
+        }
+        frontier = list(protected)
+        while frontier:
+            block_hash = frontier.pop()
+            parent_hash = self._blocks[block_hash].key.parent_hash
+            if parent_hash is not None and parent_hash not in protected:
+                protected.add(parent_hash)
+                frontier.append(parent_hash)
+        return protected
 
 
 def _build_descriptors(
