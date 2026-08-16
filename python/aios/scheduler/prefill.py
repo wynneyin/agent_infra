@@ -77,30 +77,42 @@ class PrefillManager:
         self.pending_list = self.pending_list[len(selected) :]
 
         reqs: List[Req] = []
-        for pending in selected:
-            # Allocate table slot and write prompt tokens. KV pages are allocated
-            # later in Scheduler._prepare_batch, matching mini-sglang's flow.
-            table_idx = self.table_manager.allocate()
-            self.cache_manager.attach_prefix(table_idx, pending.cache_lease)
-            prompt_len = pending.input_len
-            device_ids = self.table_manager.token_pool[table_idx, :prompt_len]
-            host_ids = pending.input_ids.to(torch.int32)
-            if device_ids.device.type == "cuda" and not host_ids.is_pinned():
-                host_ids = host_ids.pin_memory()
-            device_ids.copy_(host_ids, non_blocking=True)
+        allocated_table_indices: list[int] = []
+        try:
+            for pending in selected:
+                # Allocate table slot and write prompt tokens. KV pages are allocated
+                # later in Scheduler._prepare_batch, matching mini-sglang's flow.
+                table_idx = self.table_manager.allocate()
+                allocated_table_indices.append(table_idx)
+                self.cache_manager.attach_prefix(table_idx, pending.cache_lease)
+                prompt_len = pending.input_len
+                device_ids = self.table_manager.token_pool[table_idx, :prompt_len]
+                host_ids = pending.input_ids.to(torch.int32)
+                if device_ids.device.type == "cuda" and not host_ids.is_pinned():
+                    host_ids = host_ids.pin_memory()
+                device_ids.copy_(host_ids, non_blocking=True)
 
-            req = Req(
-                input_ids=pending.input_ids,
-                table_idx=table_idx,
-                cached_len=pending.cache_lease.cached_len,
-                output_len=pending.output_len,
-                uid=pending.uid,
-                sampling_params=pending.sampling_params,
-                agent_prompt=pending.agent_prompt,
-                cache_lease=pending.cache_lease,
-                prompt_len=prompt_len,
-                allocated_len=pending.cache_lease.cached_len,
-            )
-            reqs.append(req)
+                req = Req(
+                    input_ids=pending.input_ids,
+                    table_idx=table_idx,
+                    cached_len=pending.cache_lease.cached_len,
+                    output_len=pending.output_len,
+                    uid=pending.uid,
+                    sampling_params=pending.sampling_params,
+                    agent_prompt=pending.agent_prompt,
+                    cache_lease=pending.cache_lease,
+                    prompt_len=prompt_len,
+                    allocated_len=pending.cache_lease.cached_len,
+                )
+                reqs.append(req)
+        except BaseException:
+            # The selected requests have already left pending_list but are not yet
+            # visible in Scheduler.active_reqs, so this layer owns rollback.
+            for pending in selected:
+                self.cache_manager.release_prefix(pending.cache_lease)
+                pending.cache_lease = type(pending.cache_lease).empty()
+            for table_idx in allocated_table_indices:
+                self.table_manager.free(table_idx)
+            raise
 
         return Batch(reqs=reqs, phase="prefill")

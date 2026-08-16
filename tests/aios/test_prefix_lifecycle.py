@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import torch
 
 from agent_infra import (
@@ -247,6 +248,37 @@ def test_abort_releases_an_attached_prefix_lease_without_freeing_canonical_slots
     assert manager.prefix_index.resident_slots == canonical_slots
     assert manager.allocator.available_size == 3
     assert table_manager.available_size == 1
+    manager.check_integrity()
+
+
+def test_prefill_construction_failure_releases_lease_and_table_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager, table_manager, scheduler = _runtime(num_pages=6, max_running=1)
+    prompt = _prompt(token_ids=(10, 11, 12))
+    canonical_slots = manager.allocator.allocate(3)
+    assert manager.prefix_index is not None
+    manager.prefix_index.insert(prompt, canonical_slots, cacheable_len=3)
+    scheduler.add_request(
+        torch.tensor(prompt.token_ids),
+        SamplingParams(ignore_eos=True, max_tokens=1),
+        agent_prompt=prompt,
+    )
+
+    def fail_attach(table_idx: int, lease) -> None:
+        del table_idx, lease
+        raise RuntimeError("injected prefill construction failure")
+
+    monkeypatch.setattr(manager, "attach_prefix", fail_attach)
+
+    with pytest.raises(RuntimeError, match="injected prefill construction failure"):
+        scheduler.schedule_next_batch()
+
+    assert manager.prefix_index.protected_size == 0
+    assert manager.prefix_index.resident_slots == canonical_slots
+    assert manager.allocator.available_size == 3
+    assert table_manager.available_size == 1
+    assert not scheduler.has_work
     manager.check_integrity()
 
 

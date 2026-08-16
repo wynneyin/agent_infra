@@ -39,11 +39,12 @@ class Scheduler:
       - On completion, resources are freed immediately via _free_req_resources so that
         a new pending request can reuse the slot / pages in the next iteration.
 
-    Deliberate simplifications vs mini-sglang (documented in the lesson docs):
+    Deliberate simplifications vs mini-sglang (documented in the design docs):
       1. No chunked prefill (long-prompt splitting deferred).
-      2. No prefix caching (finished requests return their pages directly).
-      3. Single CUDA stream, no overlap_loop.
-      4. Single-process; requests are pushed via add_request, no IPC receive_msg.
+      2. Prefix caching is opt-in and limited to explicit AgentPrompt metadata.
+      3. Prefix cache pages are token-sized in the MVP (page_size == 1).
+      4. Single CUDA stream, no overlap_loop.
+      5. Single-process; requests are pushed via add_request, no IPC receive_msg.
     """
 
     def __init__(
