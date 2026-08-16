@@ -329,24 +329,24 @@
 
 **Interfaces:** GPU test 仅在 `torch.cuda.is_available()` 且 FlashInfer 可导入、测试模型路径由 `AGENT_INFRA_TEST_MODEL` 提供时运行，否则带明确原因 skip。
 
-- [ ] README 添加 AgentPrompt + cache 配置、metrics、reset 的可运行示例，并更新状态表为真实能力。
-- [ ] 总纲记录实际文件边界、MVP page-size 限制和“普通 prompt 默认不共享”。
-- [ ] GPU 测试定义：cache off/LRU/agent-aware 三组 greedy token 完全一致；第二次调用 hit tokens 增加且 effective prefill 减少。
-- [ ] 运行完整 CPU 测试：
+- [x] README 添加 AgentPrompt + cache 配置、metrics、reset 的可运行示例，并更新状态表为真实能力。
+- [x] 总纲记录实际文件边界、MVP page-size 限制和“普通 prompt 默认不共享”。
+- [x] GPU 测试定义：cache off/LRU/agent-aware 三组 greedy token 完全一致；第二次调用 hit tokens 增加且 effective prefill 减少。
+- [x] 运行完整 CPU 测试（95 passed，1 个 GPU 环境测试按条件 skip）：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m pytest tests/agent_infra tests/aios -q
   ```
 
-- [ ] 运行 smoke analyzer：
+- [x] 运行 smoke analyzer：
 
   ```bash
   PYTHONPATH=python /opt/anaconda3/bin/python3 -m agent_infra.trace_cli benchmark/traces/agent_prefix_smoke.jsonl --json
   ```
 
-- [ ] 运行真实源码编译（显式文件列表，排除 macOS `._*` metadata）。
-- [ ] 运行 `git diff --check`、`git status` 和逐项 plan/spec 对照。
-- [ ] 若存在 GPU/model 环境则运行 GPU test；否则报告未验证项，不能宣称 logits 端到端已通过。
+- [x] 运行真实源码编译（显式文件列表，排除 macOS `._*` metadata）。
+- [x] 运行 `git diff --check`、`git status` 和逐项 plan/spec 对照。
+- [x] 若存在 GPU/model 环境则运行 GPU test；否则报告未验证项，不能宣称 logits 端到端已通过。当前环境无 CUDA、FlashInfer 和 `AGENT_INFRA_TEST_MODEL`，测试明确 skip。
 
 **Acceptance:** CPU control plane、物理 slot 生命周期、Scheduler miss-tail、跨请求命中、两种 eviction 与 reset 全部自动化通过；GPU 输出一致性有可执行入口并诚实记录当前环境状态。
 

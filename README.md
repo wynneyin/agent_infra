@@ -120,17 +120,21 @@ Eviction Policy Overhead
 
 ## 当前实现进度
 
-第一批 Agent Context Foundation 已落地，当前可以在不加载模型、不依赖 GPU 的环境中完成：
+Agent Context Foundation 与单进程 Prefix KV 执行路径已经落地。无需加载模型、无需 GPU 即可验证：
 
 - 用不可变 `AgentPrompt` 描述 token、Agent/Session/Step metadata 和语义 span。
 - 在请求进入推理引擎前检查 span 的完整覆盖、共享范围单调收紧和 domain barrier。
 - 使用严格、可版本化的 JSONL 保存和回放 Agent trace。
 - 计算同 Session 与跨 Agent 的 exact-prefix 理论复用上界，为后续真实 KV 命中提供 baseline。
+- 用内容寻址 Prefix Index 持有 canonical KV slot，并通过 lease 保护活跃引用。
+- 在 Scheduler admission 时挂载命中 slot，只为 miss tail 构造 Prefill positions。
+- 在请求结束后跨多次 `generate()` 保留已 forward 的 KV，并支持显式 reset。
+- 在 LRU 与 Agent-aware eviction 之间切换。
 
 运行 CPU 测试：
 
 ```bash
-PYTHONPATH=python python3 -m pytest tests/agent_infra -q
+PYTHONPATH=python python3 -m pytest tests/agent_infra tests/aios -q
 ```
 
 分析内置 smoke trace：
@@ -150,10 +154,70 @@ PYTHONPATH=python python3 \
 | Span / Scope / Domain 校验 | 已实现 |
 | Agent Trace JSONL | 已实现 |
 | Prefix 复用潜力分析 | 已实现 |
-| Engine metadata adapter | 下一批实现 |
-| 跨请求 Prefix KV Cache | 规划中 |
-| 受控跨 Agent KV 共享 | 规划中 |
-| Agent-aware Eviction | 规划中 |
+| Engine metadata adapter | 已实现 |
+| 跨请求 Prefix KV Cache | 已实现，GPU 输出一致性待环境验收 |
+| 受控跨 Agent KV 共享 | 已实现 |
+| LRU Eviction | 已实现 |
+| Agent-aware Eviction | 已实现 |
+
+### 启用真实 Prefix KV Cache
+
+只有 `AgentPrompt` 会进入共享 Prefix Cache；普通字符串和 token list 保持原有私有、请求级生命周期。
+
+```python
+from agent_infra import (
+    AgentMetadata,
+    AgentPrompt,
+    ContextSpan,
+    ContextType,
+    SharingScope,
+)
+from aios import LLM, SamplingParams
+
+token_ids = (101, 102, 103, 104)
+prompt = AgentPrompt(
+    token_ids=token_ids,
+    spans=(
+        ContextSpan(
+            start_token=0,
+            end_token=2,
+            context_type=ContextType.SYSTEM,
+            sharing_scope=SharingScope.GLOBAL,
+            sharing_domain="system:v1",
+        ),
+        ContextSpan(
+            start_token=2,
+            end_token=4,
+            context_type=ContextType.USER,
+            sharing_scope=SharingScope.SESSION,
+            sharing_domain="session:task-1",
+        ),
+    ),
+    metadata=AgentMetadata("agent-1", "task-1", 0, "act"),
+)
+
+llm = LLM(
+    "/path/to/model",
+    enable_agent_prefix_cache=True,
+    agent_cache_policy="agent_aware",  # 或 "lru"
+)
+result = llm.generate([prompt], SamplingParams(max_tokens=32))
+print(llm.prefix_cache_metrics())
+
+# 清除长期驻留的 Prefix KV；存在活跃 lease 时会拒绝 reset。
+llm.reset_prefix_cache()
+llm.close()
+```
+
+完全命中时仍会重算最后一个 prompt token，以生成正确的 next-token logits。因此 `prefix_cache_miss_tokens` 至少包含这一个 token。
+
+真实 GPU 验收需要 CUDA、FlashInfer 和本地模型：
+
+```bash
+AGENT_INFRA_TEST_MODEL=/path/to/model \
+PYTHONPATH=python python3 -m pytest \
+  tests/aios/test_gpu_prefix_cache.py -q
+```
 
 ## 当前基线
 
@@ -263,4 +327,4 @@ Tool 完成后，系统可以在下一轮请求到来前将 KV 预取回 GPU，�
 
 ## 项目状态
 
-项目已完成第一批纯 CPU 控制面基础。下一批工作是建立 cache-off 回归测试，将可选 Agent metadata 通过 adapter 传递到现有 Scheduler，并解耦 Page Allocator；这些步骤通过验收后再实现内容寻址 Prefix Index。
+项目已完成纯 CPU Agent control plane、物理 Prefix slot 生命周期、Scheduler miss-tail Prefill、跨请求复用、LRU 与 Agent-aware eviction。当前机器缺少 CUDA/FlashInfer，因此 CPU/Scheduler 行为已经自动化验收，真实模型的 greedy logits 一致性仍需在 GPU 环境运行仓库内的验收测试。

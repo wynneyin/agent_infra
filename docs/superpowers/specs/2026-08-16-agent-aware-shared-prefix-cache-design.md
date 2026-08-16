@@ -1,6 +1,6 @@
 # Agent Infra：Agent-aware Shared Prefix Cache 总纲
 
-- 状态：已批准，分阶段实现中
+- 状态：CPU control plane 与 Scheduler 执行路径已实现；GPU 模型验收待运行
 - 日期：2026-08-16
 - 适用代码基线：`main` at `f5c2b63`
 - 实现原则：先建立可验证的 Prefix KV 共享基线，再引入 Agent 语义策略；不修改 Attention/CUDA kernel
@@ -33,9 +33,9 @@ ASSISTANT_HISTORY
 
 模型生成 tool call 后，Agent 会暂停 LLM 推理、执行工具，然后将工具结果追加到上下文中发起下一次调用。相邻两次调用通常共享大量 token prefix。
 
-### 2.2 当前推理引擎的差距
+### 2.2 实现前的推理引擎差距
 
-当前实现没有可用的 Prefix Cache 执行路径：
+本轮工作开始前没有可用的 Prefix Cache 执行路径：
 
 - `LLM.generate()` 每次调用都重建 `Scheduler` 和 `TableManager`。
 - `Engine.reset_page_table()` 在每次 `generate()` 开始时清除请求到 KV slot 的映射。
@@ -43,7 +43,7 @@ ASSISTANT_HISTORY
 - `BaseCacheManager` 已声明 `match_prefix()`、`insert_prefix()`、`lock_handle()` 和 `evict()`，但 `Scheduler` 尚未使用这些接口。
 - `scheduler.CacheManager` 当前只负责物理 page 分配和 page table 写入，没有内容索引、引用保护和缓存淘汰。
 
-因此，第一阶段不是直接替换 LRU，而是先建立一个跨 `generate()` 存活的共享 Prefix Cache。
+因此，实现顺序不是直接替换 LRU，而是先建立一个跨 `generate()` 存活的共享 Prefix Cache。当前这些缺口已由长期存活的 `CacheManager`、`SharedPrefixIndex`、lease、miss-tail Prefill 和请求完成提交路径补齐；本节保留为问题基线。
 
 ## 3. 两个贡献点
 
@@ -135,8 +135,8 @@ GLOBAL
 ### 5.5 默认安全与向后兼容
 
 - `enable_agent_prefix_cache=False` 时保持当前路径。
-- 普通 `str`/token-list prompt 不传 Agent context 时，语义类型为 `UNKNOWN`，不默认进入跨 Agent 全局共享域。
-- 启用 Prefix Cache 但普通 prompt 未传 Agent context 时，系统为该 request 生成 `PRIVATE:request-<uid>` domain，因此不会与其他请求共享。
+- 普通 `str`/token-list prompt 不传 Agent context 时不进入 Prefix Cache，继续使用请求级 KV 生命周期。
+- 只有显式提供并通过校验的 `AgentPrompt` 才参与内容寻址与共享。
 - 跨 Agent 共享必须显式指定 sharing domain。
 - 缓存命中不影响模型输出语义；对同一 greedy workload，开关前后 token 序列必须一致。
 
@@ -236,7 +236,7 @@ class CacheNamespace:
 @dataclass(frozen=True)
 class BlockKey:
     parent_hash: bytes | None
-    token_ids: tuple[int, ...]
+    token_id: int
     namespace: CacheNamespace
     sharing_barrier: str | None
 ```
@@ -256,23 +256,24 @@ MVP 的 hash block size 固定等于当前 physical page size，即 1 token。�
 class SharedKVBlock:
     key: BlockKey
     block_hash: bytes
-    physical_slots: tuple[int, ...]
-    token_count: int
+    physical_slot: int
     ref_count: int
     created_at: float
     last_access_at: float
     access_count: int
+    recompute_cost: float = 1.0
     accessing_agents: set[str]
-    accessing_sessions: set[str]
+    accessing_sessions: set[tuple[str, str]]
     context_access_counts: dict[ContextType, int]
-    recompute_cost: float
+    children: set[bytes]
 
 
 @dataclass(frozen=True)
 class CacheLease:
-    request_id: int
     block_hashes: tuple[bytes, ...]
+    physical_slots: tuple[int, ...]
     cached_len: int
+    lease_id: int | None
 ```
 
 `SharedKVBlock` 是物理共享对象；`CacheLease` 是请求对共享 block 的活跃引用。
@@ -307,7 +308,7 @@ python/aios/                 legacy inference engine 集成层
 - 校验 `AgentPrompt` 和 span 覆盖。
 - 校验 sharing scope 单调性。
 - 将 token 位置映射到 `ContextType` 和 sharing barrier。
-- 为普通 prompt 生成兼容的 `UNKNOWN`/私有 context。
+- 对显式 `UNKNOWN` span 保持保守的语义优先级。
 
 依赖：只依赖 contract，不依赖 Scheduler 或 GPU。
 
@@ -325,7 +326,7 @@ python/aios/                 legacy inference engine 集成层
 
 ### 7.3 `SharedPrefixIndex`
 
-位置：`python/aios/kvcache/prefix.py`
+位置：`python/agent_infra/cache.py`
 
 职责：
 
@@ -336,11 +337,11 @@ python/aios/                 legacy inference engine 集成层
 - 管理 hash 到物理 slot 的映射。
 - 在重复插入时保留唯一 canonical block，并将重复 slot 归还 allocator。
 
-该模块实现/扩展 `BaseCacheManager` 语义，但不负责创建 GPU KV tensor。
+该模块是独立的内容索引和引用控制面，不负责创建 GPU KV tensor，也不依赖 legacy `BaseCacheManager`。
 
 ### 7.4 `PageAllocator`
 
-位置：从 `python/aios/scheduler/cache.py` 拆分。
+位置：`python/aios/scheduler/cache.py` 中的独立 `PageAllocator`。
 
 职责：
 
@@ -353,7 +354,7 @@ python/aios/                 legacy inference engine 集成层
 
 ### 7.5 `EvictionPolicy`
 
-位置：`python/aios/kvcache/eviction.py`
+位置：`python/agent_infra/eviction.py`
 
 接口：
 
@@ -389,7 +390,7 @@ keep_score =
 
 ### 7.6 `CacheCoordinator`
 
-位置：`python/aios/kvcache/coordinator.py`
+位置：`python/aios/scheduler/cache.py` 中的 `CacheManager` facade；后续若该文件继续增长，再机械拆分为 coordinator 模块。
 
 组合：
 
@@ -406,12 +407,12 @@ CacheCoordinator
 
 ```python
 match_prefix(request) -> CacheLease
-attach_prefix(request, lease, page_table) -> None
-allocate_for(request) -> None
-commit_request(request) -> None
-release_request(request, *, cache_result: bool) -> None
-available_size() -> SizeInfo
-reset(*, drop_prefix_cache: bool) -> None
+attach_prefix(table_idx, lease) -> None
+allocate_paged(requests) -> None
+finish_request(request) -> None
+abort_request(request) -> None
+reset_prefix_cache() -> None
+metrics_snapshot() -> dict[str, int | float]
 check_integrity() -> None
 ```
 
@@ -419,7 +420,7 @@ Scheduler 不直接调用具体 Prefix Index 或 Eviction Policy。
 
 ### 7.7 `CacheMetrics`
 
-位置：`python/aios/kvcache/metrics.py`
+位置：`python/agent_infra/metrics.py`
 
 最小指标：
 
@@ -429,16 +430,12 @@ prefix_cache_hit_tokens
 prefix_cache_miss_tokens
 prefix_cache_insert_tokens
 prefix_cache_evict_tokens
-prefix_cache_protected_tokens
 prefix_cache_cross_agent_hit_tokens
 prefix_cache_lookup_seconds
 prefix_cache_policy_seconds
-effective_prefill_tokens
-recomputed_prefill_tokens
-agent_session_resident_tokens
 ```
 
-指标实现先使用进程内计数器和 snapshot，不引入外部 metrics 依赖。
+指标实现使用进程内计数器和 snapshot，不引入外部 metrics 依赖。对显式 `AgentPrompt`，`prefix_cache_miss_tokens` 是本次请求需要实际 Prefill 的 token 数；完全命中时仍会强制重算最后一个 prompt token以产生 next-token logits。resident/protected slot 可通过 Prefix Index 调试属性检查，尚未作为稳定 metrics API 暴露。
 
 ## 8. 整体数据流
 
@@ -509,13 +506,13 @@ Request finished
 
 | 现有文件 | 必要变更 | 耦合程度 |
 | --- | --- | --- |
-| `python/aios/core.py` | `Req` 增加可选 Agent context、cache lease 和 cacheable length | 低 |
+| `python/aios/core.py` | `Req` 增加可选 Agent context、cache lease、prompt/allocated length | 低 |
 | `python/aios/scheduler/common.py` | `PendingReq` 携带 Agent context | 低 |
-| `python/aios/llm/llm.py` | 接收 `AgentPrompt`；将 `CacheCoordinator` 的生命周期提升到 `LLM` 实例 | 中 |
+| `python/aios/llm/llm.py` | 接收 `AgentPrompt`；将 `CacheManager` 的生命周期提升到 `LLM` 实例 | 中 |
 | `python/aios/scheduler/prefill.py` | admission 前 prefix match；按 miss tokens 而不是完整 prompt 计算预算 | 中 |
-| `python/aios/scheduler/scheduler.py` | attach lease、完成/RC 释放、指标 | 中 |
-| `python/aios/scheduler/cache.py` | 拆出 PageAllocator，保留兼容 facade 直到迁移完成 | 中 |
-| `python/aios/kvcache/base.py` | 将 handle 和 size 语义扩展到 shared prefix cache | 低 |
+| `python/aios/scheduler/scheduler.py` | 构造 miss-tail mapping；完成/取消/失败释放 | 中 |
+| `python/aios/scheduler/cache.py` | `PageAllocator`、物理 slot 挂载、提交、淘汰协调 facade | 中 |
+| `python/aios/kvcache/base.py` | 保持原有底层 KV pool 接口，不承载 Prefix Index | 无 |
 | `python/aios/kvcache/mha_pool.py` | 不改物理布局和 store 路径 | 无 |
 | Attention/Kernel | 不修改 | 无 |
 
@@ -523,28 +520,21 @@ Request finished
 
 ## 10. 配置设计
 
-建议在 `LLM` kwargs 中先支持：
+当前 `LLM` kwargs 支持：
 
 ```text
 enable_agent_prefix_cache: bool = False
 agent_cache_policy: "lru" | "agent_aware" = "lru"
-agent_cache_hash_algorithm: "sha256" = "sha256"
 agent_cache_session_tau_seconds: float = 300.0
-agent_cache_recency_weight: float = 0.25
-agent_cache_semantic_weight: float = 0.25
-agent_cache_frequency_weight: float = 0.15
-agent_cache_session_weight: float = 0.15
-agent_cache_recompute_weight: float = 0.10
-agent_cache_cross_agent_weight: float = 0.10
 ```
 
-启动时完成所有配置校验。配置错误必须 fail fast，不允许在运行中静默回退到另一种淘汰语义。
+SHA-256 是当前固定的 cache identity 算法。`AgentAwareEvictionConfig` 在纯控制面支持六项权重和 recency tau 校验；权重尚未作为 `LLM` kwargs 暴露。启动时完成所有已公开配置校验，配置错误 fail fast，不允许在运行中静默回退到另一种淘汰语义。
 
 ## 11. 分阶段任务总纲
 
 以下顺序是强依赖顺序。每个阶段都必须独立测试和评审，未通过验收不进入下一阶段。
 
-### 当前里程碑：Agent Context Foundation
+### 当前里程碑：Agent Prefix KV Execution
 
 已完成：
 
@@ -553,13 +543,15 @@ agent_cache_cross_agent_weight: float = 0.10
 - 严格的 trace JSONL codec 与 smoke workload。
 - 同 Session 与跨 Agent exact-prefix 理论复用上界分析。
 
-尚未完成且不得表述为已有能力：
+后续已完成：
 
-- `LLM → PendingReq → Req` 的 metadata adapter。
-- 跨 `generate()` 存活的物理 Prefix KV Cache。
-- 实际 cache hit、Scheduler prefill 跳过和 Agent-aware eviction。
+- `LLM → PendingReq → Req` metadata adapter。
+- 跨 `generate()` 存活的物理 Prefix KV slot 与显式 reset。
+- Scheduler longest-prefix lookup、lease attach 和 miss-tail Prefill。
+- LRU 与 Agent-aware eviction、Session hotness 和 cache metrics。
+- 普通 prompt 默认不缓存；GLOBAL/SESSION/PRIVATE 隔离矩阵。
 
-下一批按顺序完成 cache-off 回归测试、engine adapter metadata propagation 和 PageAllocator 解耦，再进入内容寻址 Prefix Index。
+当前未完成的是带真实模型的 GPU 输出一致性与性能数据。仓库提供条件式 GPU 测试；只有 CUDA、FlashInfer 和 `AGENT_INFRA_TEST_MODEL` 均可用时才执行，不能以 CPU Scheduler 测试替代该最终证据。
 
 ### Phase 0：基线与测试骨架
 
