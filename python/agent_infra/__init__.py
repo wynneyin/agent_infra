@@ -14,6 +14,14 @@ from .prompt import (
     scope_rank,
     validate_agent_prompt,
 )
+from .trace import (
+    TRACE_SCHEMA_VERSION,
+    TraceFormatError,
+    prompt_from_dict,
+    prompt_to_dict,
+    read_trace,
+    write_trace,
+)
 
 __all__ = [
     "AgentMetadata",
@@ -22,8 +30,14 @@ __all__ = [
     "ContextSpan",
     "ContextType",
     "SharingScope",
+    "TRACE_SCHEMA_VERSION",
+    "TraceFormatError",
     "barrier_positions",
     "normalize_agent_prompt",
+    "prompt_from_dict",
+    "prompt_to_dict",
+    "read_trace",
     "scope_rank",
     "validate_agent_prompt",
+    "write_trace",
 ]

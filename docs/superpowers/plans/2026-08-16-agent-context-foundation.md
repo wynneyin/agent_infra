@@ -128,11 +128,11 @@
 - Modify: `python/agent_infra/__init__.py`
 - Create: `tests/agent_infra/test_trace_io.py`
 
-- [ ] 写失败测试：`AgentPrompt → dict → AgentPrompt` round trip 后完全相等。
-- [ ] 写失败测试：多个 prompt 写入 JSONL 后按原顺序读回。
-- [ ] 写失败测试：未知 enum、缺字段、额外字段、非法 span 在 load 阶段 fail fast，并包含 JSONL 行号。
-- [ ] 运行定向测试，确认红灯。
-- [ ] 实现严格 codec：
+- [x] 写失败测试：`AgentPrompt → dict → AgentPrompt` round trip 后完全相等。
+- [x] 写失败测试：多个 prompt 写入 JSONL 后按原顺序读回。
+- [x] 写失败测试：未知 enum、缺字段、额外字段、非法 span 在 load 阶段 fail fast，并包含 JSONL 行号。
+- [x] 运行定向测试，确认红灯。
+- [x] 实现严格 codec：
 
   ```python
   def prompt_to_dict(prompt: AgentPrompt) -> dict[str, object]: ...
@@ -141,8 +141,8 @@
   def read_trace(path: Path) -> tuple[AgentPrompt, ...]: ...
   ```
 
-- [ ] `prompt_from_dict` 调用 `normalize_agent_prompt`，拒绝 schema 漂移，不静默丢弃未知字段。
-- [ ] 重跑定向测试，预期全部通过。
+- [x] `prompt_from_dict` 调用 `normalize_agent_prompt`，拒绝 schema 漂移，不静默丢弃未知字段。
+- [x] 重跑定向测试，预期全部通过。
 
 **Acceptance:** benchmark 输入格式可版本控制、可 round trip、错误可定位，且不依赖推理引擎。
 
