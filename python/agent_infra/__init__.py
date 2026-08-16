@@ -9,6 +9,7 @@ from .cache import (
     SharedKVBlock,
     SharedPrefixIndex,
     build_block_hashes,
+    extend_prompt_for_cache,
 )
 from .contracts import (
     AgentMetadata,
@@ -64,6 +65,7 @@ __all__ = [
     "analyze_trace",
     "barrier_positions",
     "build_block_hashes",
+    "extend_prompt_for_cache",
     "longest_common_prefix",
     "normalize_agent_prompt",
     "prompt_from_dict",

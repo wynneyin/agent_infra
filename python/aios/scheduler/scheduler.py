@@ -74,6 +74,7 @@ class Scheduler:
         )
 
         self.finished: List[Req] = []
+        self.active_reqs: set[Req] = set()
         self._next_uid = 0
 
     # --------------------------------------------------------------- admission
@@ -113,6 +114,7 @@ class Scheduler:
         return self._prepare_batch(batch) if batch else None
 
     def _prepare_batch(self, batch: Batch) -> ForwardInput:
+        self.active_reqs.update(batch.reqs)
         if self.graph_runner is not None:
             self.graph_runner.pad_batch(batch)
         else:
@@ -148,6 +150,7 @@ class Scheduler:
             if finished:
                 self.decode_manager.remove_req(req)
                 self._free_req_resources(req)
+                self.active_reqs.discard(req)
                 self.finished.append(req)
 
     def debug_state(self, batch: Batch | None = None) -> str:
@@ -165,6 +168,21 @@ class Scheduler:
     def _free_req_resources(self, req: Req) -> None:
         self.cache_manager.free_req(req)
         self.table_manager.free(req.table_idx)
+
+    def abort_all(self) -> None:
+        """Release every request-owned resource after cancellation or failure."""
+
+        for pending in self.prefill_manager.pending_list:
+            if pending.cache_lease.cached_len:
+                self.cache_manager.release_prefix(pending.cache_lease)
+                pending.cache_lease = type(pending.cache_lease).empty()
+        self.prefill_manager.pending_list.clear()
+
+        for req in tuple(self.active_reqs):
+            self.cache_manager.abort_request(req)
+            self.table_manager.free(req.table_idx)
+        self.active_reqs.clear()
+        self.decode_manager.running_reqs.clear()
 
     # -------------------------------------------------------------- inspection
 

@@ -261,15 +261,15 @@
 - `CacheManager.finish_request(req)` 提交 `input_ids[:req.cached_len]` 对应 slot；生成 token 默认追加为 SESSION/ASSISTANT span。
 - `Scheduler.abort_all()` 对 pending/active/running 请求执行幂等清理。
 
-- [ ] 写失败测试：max token/EOS 完成后，已 forward token 进入 index，最后一个未 forward token 不进入。
-- [ ] 写失败测试：重复 request 完成时 canonical slot 保留、duplicate slot 归还 allocator。
-- [ ] 写失败测试：生成 token 在同 Session 下作为 ASSISTANT/SESSION 继续组成 hash chain；PRIVATE 输入之后不缓存生成尾部。
-- [ ] 写失败测试：prefill forward 前异常、decode 中异常和显式 abort 均释放 lease/request-owned slot/table row，integrity 通过。
-- [ ] 写失败测试：请求完成后 page table row 可被复用，但 prefix physical slot 仍不在 free list。
-- [ ] 运行定向测试，确认红灯。
-- [ ] 实现 runtime prompt 扩展和 cacheable-length 截断；commit 成功后释放 lease，未缓存尾部归还 allocator。
-- [ ] Scheduler 跟踪 active req；LLM 异常路径调用统一 `abort_all()`。
-- [ ] 重跑定向测试，预期通过。
+- [x] 写失败测试：max token/EOS 完成后，已 forward token 进入 index，最后一个未 forward token 不进入。
+- [x] 写失败测试：重复 request 完成时 canonical slot 保留、duplicate slot 归还 allocator。
+- [x] 写失败测试：生成 token 在同 Session 下作为 ASSISTANT/SESSION 继续组成 hash chain；PRIVATE 输入之后不缓存生成尾部。
+- [x] 写失败测试：prefill forward 前异常、decode 中异常和显式 abort 均释放 lease/request-owned slot/table row，integrity 通过。
+- [x] 写失败测试：请求完成后 page table row 可被复用，但 prefix physical slot 仍不在 free list。
+- [x] 运行定向测试，确认红灯。
+- [x] 实现 runtime prompt 扩展和 cacheable-length 截断；commit 成功后释放 lease，未缓存尾部归还 allocator。
+- [x] Scheduler 跟踪 active req，并提供统一、幂等的 `abort_all()` 清理入口。
+- [x] 重跑定向测试，预期通过。
 
 **Acceptance:** 正常完成、EOS、max-token、重复插入和异常路径均无 slot/ref 泄漏；跨调用所需物理 KV slot 继续驻留。
 

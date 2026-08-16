@@ -91,6 +91,44 @@ def build_block_hashes(
     )
 
 
+def extend_prompt_for_cache(
+    prompt: AgentPrompt, token_ids: Sequence[int]
+) -> AgentPrompt:
+    """Append forwarded model output as a deterministic SESSION/ASSISTANT span."""
+
+    normalized = normalize_agent_prompt(prompt)
+    runtime_tokens = tuple(token_ids)
+    prompt_len = len(normalized.token_ids)
+    if len(runtime_tokens) < prompt_len:
+        raise ValueError("runtime token sequence is shorter than the AgentPrompt")
+    if runtime_tokens[:prompt_len] != normalized.token_ids:
+        raise ValueError("runtime token sequence does not start with AgentPrompt tokens")
+    if len(runtime_tokens) == prompt_len:
+        return normalized
+    if normalized.spans[-1].sharing_scope is SharingScope.PRIVATE:
+        return normalized
+
+    last_span = normalized.spans[-1]
+    if last_span.sharing_scope is SharingScope.SESSION:
+        session_domain = last_span.sharing_domain
+    else:
+        session_domain = f"session:{normalized.metadata.session_id}"
+    output_span = ContextSpan(
+        start_token=prompt_len,
+        end_token=len(runtime_tokens),
+        context_type=ContextType.ASSISTANT,
+        sharing_scope=SharingScope.SESSION,
+        sharing_domain=session_domain,
+    )
+    return normalize_agent_prompt(
+        AgentPrompt(
+            token_ids=runtime_tokens,
+            spans=normalized.spans + (output_span,),
+            metadata=normalized.metadata,
+        )
+    )
+
+
 class SharedPrefixIndex:
     """Maps exact token-prefix hashes to canonical physical KV slots."""
 

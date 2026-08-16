@@ -13,6 +13,7 @@ from agent_infra import (
     CacheNamespace,
     SessionActivityTracker,
     SharedPrefixIndex,
+    extend_prompt_for_cache,
 )
 
 from ..core import Req
@@ -195,7 +196,48 @@ class CacheManager:
         self.finish_request(req)
 
     def finish_request(self, req: Req) -> None:
-        self.abort_request(req)
+        if self.prefix_index is None or req.agent_prompt is None:
+            self.abort_request(req)
+            return
+
+        lease = req.cache_lease
+        computed_len = min(req.cached_len, req.allocated_len, len(req.input_ids))
+        runtime_tokens = tuple(
+            int(token_id) for token_id in req.input_ids[:computed_len].tolist()
+        )
+        runtime_prompt = extend_prompt_for_cache(req.agent_prompt, runtime_tokens)
+        cacheable_len = min(
+            computed_len,
+            self.prefix_index.cacheable_length(runtime_prompt),
+        )
+        computed_slots = tuple(
+            int(item)
+            for item in self.page_table[req.table_idx, :computed_len].cpu().tolist()
+        )
+        result = self.prefix_index.insert(
+            runtime_prompt,
+            computed_slots,
+            cacheable_len=cacheable_len,
+        )
+        if result.duplicate_slots:
+            self.allocator.free(result.duplicate_slots)
+
+        uncacheable_start = max(cacheable_len, lease.cached_len)
+        if req.allocated_len > uncacheable_start:
+            tail_slots = tuple(
+                int(item)
+                for item in self.page_table[
+                    req.table_idx,
+                    uncacheable_start : req.allocated_len : self.page_size,
+                ]
+                .cpu()
+                .tolist()
+            )
+            if tail_slots:
+                self.allocator.free(tail_slots)
+        self.release_prefix(lease)
+        req.cache_lease = CacheLease.empty()
+        req.allocated_len = cacheable_len
 
     def abort_request(self, req: Req) -> None:
         lease = getattr(req, "cache_lease", CacheLease.empty())
