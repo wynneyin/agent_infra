@@ -201,16 +201,16 @@
       def metrics_snapshot(self) -> dict[str, int | float]: ...
   ```
 
-- [ ] 写失败测试：PageAllocator 分配/释放守恒，并拒绝重复释放、越界和非 page-aligned slot。
-- [ ] 写失败测试：cache disabled 时 `finish_request` 归还全部 request-owned slots，行为与旧 CacheManager 一致。
-- [ ] 写失败测试：cache enabled 时 attach 将 canonical slots 写入新 table row；allocator 不把 prefix-owned slot 视为 free。
-- [ ] 写失败测试：free slot 不足时先通过 policy evict；protected prefix 导致容量不足时原子失败且无部分分配。
-- [ ] 写失败测试：`reset_prefix_cache()` 归还所有无引用 block；存在活跃 lease 时拒绝 reset。
-- [ ] 运行定向测试，确认红灯。
-- [ ] 用 CPU heap/set 实现单一 PageAllocator 所有权；GPU page table 写入仍使用现有 tensor path。
-- [ ] CacheManager 在 `page_size == 1` 时组合 SharedPrefixIndex；cache-off 使用同一 allocator 但不建 index。
-- [ ] allocation 先确保足够 page，再一次提交；失败时 allocator/page table/index 均不变化。
-- [ ] 重跑定向测试，预期通过。
+- [x] 写失败测试：PageAllocator 分配/释放守恒，并拒绝重复释放、越界和非 page-aligned slot。
+- [x] 写失败测试：cache disabled 时 `finish_request` 归还全部 request-owned slots，行为与旧 CacheManager 一致。
+- [x] 写失败测试：cache enabled 时 attach 将 canonical slots 写入新 table row；allocator 不把 prefix-owned slot 视为 free。
+- [x] 写失败测试：free slot 不足时先通过 policy evict；protected prefix 导致容量不足时原子失败且无部分分配。
+- [x] 写失败测试：`reset_prefix_cache()` 归还所有无引用 block；存在活跃 lease 时拒绝 reset。
+- [x] 运行定向测试，确认红灯。
+- [x] 用 CPU heap/set 实现单一 PageAllocator 所有权；GPU page table 写入仍使用现有 tensor path。
+- [x] CacheManager 在 `page_size == 1` 时组合 SharedPrefixIndex；cache-off 使用同一 allocator 但不建 index。
+- [x] allocation 先确保足够 page，再一次提交；失败时 allocator/page table/index 均不变化。
+- [x] 重跑定向测试，预期通过。
 
 **Acceptance:** Prefix Index 持有的 slot 跨请求保留，free list、request 与 index 三方不会同时拥有同一 slot；LRU/Agent-aware 能真实释放 page。
 
