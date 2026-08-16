@@ -199,7 +199,7 @@ class SharedPrefixIndex:
 
         if not matched:
             self.metrics.record_query(
-                query_tokens=reusable_limit,
+                query_tokens=len(normalized.token_ids),
                 hit_tokens=0,
             )
             self.metrics.add_lookup_seconds(self._timer() - lookup_started)
@@ -225,7 +225,7 @@ class SharedPrefixIndex:
         )
         self._active_leases[lease_id] = lease
         self.metrics.record_query(
-            query_tokens=reusable_limit,
+            query_tokens=len(normalized.token_ids),
             hit_tokens=len(matched),
             cross_agent_hit_tokens=cross_agent_hits,
         )

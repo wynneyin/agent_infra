@@ -29,10 +29,14 @@ class FakeSampler:
         return None
 
 
-def _prompt() -> AgentPrompt:
-    return AgentPrompt(
-        token_ids=(10, 11, 12, 13),
-        spans=(
+def _prompt(
+    *,
+    agent_id: str = "agent-a",
+    session_id: str = "session-a",
+    split_at: int | None = None,
+) -> AgentPrompt:
+    if split_at is None:
+        spans = (
             ContextSpan(
                 0,
                 4,
@@ -40,8 +44,28 @@ def _prompt() -> AgentPrompt:
                 SharingScope.GLOBAL,
                 "system:v1",
             ),
-        ),
-        metadata=AgentMetadata("agent-a", "session-a", 0, "act"),
+        )
+    else:
+        spans = (
+            ContextSpan(
+                0,
+                split_at,
+                ContextType.SYSTEM,
+                SharingScope.GLOBAL,
+                "system:v1",
+            ),
+            ContextSpan(
+                split_at,
+                4,
+                ContextType.USER,
+                SharingScope.SESSION,
+                f"session:{session_id}",
+            ),
+        )
+    return AgentPrompt(
+        token_ids=(10, 11, 12, 13),
+        spans=spans,
+        metadata=AgentMetadata(agent_id, session_id, 0, "act"),
     )
 
 
@@ -97,9 +121,9 @@ def test_persistent_cache_manager_hits_across_two_generate_cycles_and_resets() -
     assert attached_slots == canonical_slots[:3]
     assert manager.prefix_index.resident_slots == canonical_slots
     metrics = manager.metrics_snapshot()
-    assert metrics["prefix_cache_query_tokens"] == 6
+    assert metrics["prefix_cache_query_tokens"] == 8
     assert metrics["prefix_cache_hit_tokens"] == 3
-    assert metrics["prefix_cache_miss_tokens"] == 3
+    assert metrics["prefix_cache_miss_tokens"] == 5
 
     manager.reset_prefix_cache()
     assert manager.allocator.available_size == 8
@@ -117,3 +141,24 @@ def test_cache_off_repeated_cycles_remain_cold_and_free_all_slots() -> None:
 
     assert (first_cached, second_cached) == (0, 0)
     assert manager.allocator.available_size == 8
+
+
+def test_two_agents_share_authorized_global_slots_but_not_session_tail() -> None:
+    page_table = torch.zeros((1, 16), dtype=torch.int32)
+    manager = CacheManager(
+        8,
+        1,
+        page_table,
+        enable_prefix_cache=True,
+        cache_namespace=NAMESPACE,
+    )
+    first = _prompt(agent_id="agent-a", session_id="session-a", split_at=2)
+    second = _prompt(agent_id="agent-b", session_id="session-b", split_at=2)
+
+    _run_generate_cycle(manager, page_table, first)
+    first_global_slots = manager.prefix_index.resident_slots[:2]
+    second_cached, second_slots = _run_generate_cycle(manager, page_table, second)
+
+    assert second_cached == 2
+    assert second_slots == first_global_slots
+    assert manager.metrics_snapshot()["prefix_cache_cross_agent_hit_tokens"] == 2
