@@ -98,12 +98,12 @@
 - Modify: `python/agent_infra/__init__.py`
 - Create: `tests/agent_infra/test_prompt.py`
 
-- [ ] 参数化写失败测试，覆盖：空 prompt、非法 token、无 span、首部缺口、中间缺口、重叠、越界、零长度 span、空 domain、scope 重新放宽。
-- [ ] 写失败测试，覆盖合法的 `GLOBAL → TOOLSET → SESSION`，以及相同 rank 下 `TOOLSET → REPOSITORY` 的 domain barrier。
-- [ ] 写失败测试，断言错误消息包含 `agent_id`、`session_id` 和 span index/位置。
-- [ ] 写失败测试，断言 `normalize_agent_prompt()` 将 priority clamp 到 `[-10, 10]`，但不修改原始对象。
-- [ ] 运行定向测试，确认失败来自缺少校验实现。
-- [ ] 实现：
+- [x] 参数化写失败测试，覆盖：空 prompt、非法 token、无 span、首部缺口、中间缺口、重叠、越界、零长度 span、空 domain、scope 重新放宽。
+- [x] 写失败测试，覆盖合法的 `GLOBAL → TOOLSET → SESSION`，以及相同 rank 下 `TOOLSET → REPOSITORY` 的 domain barrier。
+- [x] 写失败测试，断言错误消息包含 `agent_id`、`session_id` 和 span index/位置。
+- [x] 写失败测试，断言 `normalize_agent_prompt()` 将 priority clamp 到 `[-10, 10]`，但不修改原始对象。
+- [x] 运行定向测试，确认失败来自缺少校验实现。
+- [x] 实现：
 
   ```python
   class AgentPromptValidationError(ValueError): ...
@@ -113,8 +113,8 @@
   def barrier_positions(prompt: AgentPrompt) -> tuple[int, ...]: ...
   ```
 
-- [ ] validator 按单次线性扫描完成所有校验，不在校验期间复制 token 内容。
-- [ ] 重跑定向测试，预期全部通过。
+- [x] validator 按单次线性扫描完成所有校验，不在校验期间复制 token 内容。
+- [x] 重跑定向测试，预期全部通过。
 
 **Acceptance:** 所有非法 sharing 边界均可在进入 Scheduler/GPU 前被拒绝；合法 prompt 可生成确定性的 barrier 位置。
 
