@@ -9,27 +9,12 @@ Usage:
 import argparse
 import time
 
+import torch
+
 from aios import LLM, SamplingParams
 
 
-def main():
-    parser = argparse.ArgumentParser(description="AIOS LLM Inference Engine")
-    parser.add_argument("--model", type=str, required=True,
-                        help="Path to model directory or HuggingFace model name")
-    parser.add_argument("--prompt", type=str, action="append", default=None,
-                        help="Input prompt (repeat the flag for a batch)")
-    parser.add_argument("--max-tokens", type=int, default=128,
-                        help="Maximum tokens to generate")
-    parser.add_argument("--temperature", type=float, default=0.0,
-                        help="Sampling temperature (0 = greedy)")
-    parser.add_argument("--top-k", type=int, default=-1,
-                        help="Top-k sampling (-1 = disabled)")
-    parser.add_argument("--device", type=str, default="cuda",
-                        help="Device to use (e.g. cuda, cuda:0, cuda:1)")
-    parser.add_argument("--max-running-reqs", type=int, default=None,
-                        help="Cap concurrently running reqs (defaults to batch size)")
-    args = parser.parse_args()
-
+def _run(args):
     prompts = args.prompt or ["Who are you?"]
 
     print(f"Loading model from {args.model}...")
@@ -50,6 +35,44 @@ def main():
         if len(results) > 1:
             print(f"=== prompt {i}: {prompts[i]!r} ===")
         print(r["text"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description="AIOS LLM Inference Engine")
+    parser.add_argument("--model", type=str, required=True,
+                        help="Path to model directory or HuggingFace model name")
+    parser.add_argument("--prompt", type=str, action="append", default=None,
+                        help="Input prompt (repeat the flag for a batch)")
+    parser.add_argument("--max-tokens", type=int, default=128,
+                        help="Maximum tokens to generate")
+    parser.add_argument("--temperature", type=float, default=0.0,
+                        help="Sampling temperature (0 = greedy)")
+    parser.add_argument("--top-k", type=int, default=-1,
+                        help="Top-k sampling (-1 = disabled)")
+    parser.add_argument("--device", type=str, default="cuda",
+                        help="Device to use (e.g. cuda, cuda:0, cuda:1)")
+    parser.add_argument("--max-running-reqs", type=int, default=None,
+                        help="Cap concurrently running reqs (defaults to batch size)")
+    parser.add_argument("--profile", type=str, default=None, metavar="FILE",
+                        help="Enable torch.profiler and save Chrome trace to FILE (e.g. trace.json)")
+    args = parser.parse_args()
+
+    if args.profile:
+        with torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.CUDA,
+            ],
+            record_shapes=True,
+            with_stack=True,
+            acc_events=True,
+        ) as prof:
+            _run(args)
+        prof.export_chrome_trace(args.profile)
+        print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=20))
+        print(f"\nTrace saved to {args.profile}  (open with: chrome://tracing or https://ui.perfetto.dev)")
+    else:
+        _run(args)
 
 
 if __name__ == "__main__":

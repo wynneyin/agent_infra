@@ -4,8 +4,20 @@ import argparse
 import time
 from random import randint, seed
 
+import torch
+
 from aios.core import SamplingParams
 from aios.llm import LLM
+
+
+def _run(args, llm, prompt_token_ids, sampling_params):
+    t = time.time()
+    llm.generate(prompt_token_ids, sampling_params, max_running_reqs=args.max_running_reqs)
+    t = time.time() - t
+
+    total_tokens = sum(sp.max_tokens for sp in sampling_params)
+    throughput = total_tokens / t
+    print(f"[CONTINUOUS_BATCH] Total: {total_tokens}tok, Time: {t:.2f}s, Throughput: {throughput:.2f}tok/s")
 
 
 def main():
@@ -27,6 +39,8 @@ def main():
         default=None,
         help="Largest decode batch size to capture when --cuda-graph is enabled",
     )
+    parser.add_argument("--profile", type=str, default=None, metavar="FILE",
+                        help="Enable torch.profiler and save Chrome trace to FILE (e.g. trace.json)")
     args = parser.parse_args()
 
     seed(0)
@@ -54,13 +68,19 @@ def main():
         for _ in range(args.num_seqs)
     ]
 
-    t = time.time()
-    llm.generate(prompt_token_ids, sampling_params, max_running_reqs=args.max_running_reqs)
-    t = time.time() - t
-
-    total_tokens = sum(sp.max_tokens for sp in sampling_params)
-    throughput = total_tokens / t
-    print(f"[CONTINUOUS_BATCH] Total: {total_tokens}tok, Time: {t:.2f}s, Throughput: {throughput:.2f}tok/s")
+    if args.profile:
+        with torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.CUDA,
+            ],
+        ) as prof:
+            _run(args, llm, prompt_token_ids, sampling_params)
+        prof.export_chrome_trace(args.profile)
+        print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=20))
+        print(f"\nTrace saved to {args.profile}  (open with: chrome://tracing or https://ui.perfetto.dev)")
+    else:
+        _run(args, llm, prompt_token_ids, sampling_params)
 
 
 if __name__ == "__main__":
