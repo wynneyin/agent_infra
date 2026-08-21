@@ -1,6 +1,12 @@
 """Public API for the engine-neutral Agent Infra control plane."""
 
 from .analysis import TraceAnalysis, analyze_trace, longest_common_prefix
+from .canonical import (
+    canonical_json,
+    canonical_system_prompt,
+    canonical_tool_definitions,
+    content_fingerprint,
+)
 from .cache import (
     BlockKey,
     CacheLease,
@@ -63,6 +69,10 @@ __all__ = [
     "TraceAnalysis",
     "TraceFormatError",
     "analyze_trace",
+    "canonical_json",
+    "canonical_system_prompt",
+    "canonical_tool_definitions",
+    "content_fingerprint",
     "barrier_positions",
     "build_block_hashes",
     "extend_prompt_for_cache",

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, List
 
 import torch
 
-from ..core import Batch, Req, SamplingParams
+from ..core import Batch, Req
 from .common import PendingReq
 
 if TYPE_CHECKING:

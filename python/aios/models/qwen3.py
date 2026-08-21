@@ -7,9 +7,9 @@ from aios.core import get_global_ctx
 from aios.layers import (
     BaseOP,
     Embedding,
-    Linear,
     LinearColParallelMerged,
     LinearQKVMerged,
+    LinearRowParallel,
     LMHead,
     OPList,
     RMSNorm,
@@ -20,6 +20,7 @@ from aios.layers import (
 )
 
 from .base import BaseLLMModel
+from aios.distributed import divide, get_parallel_context
 
 if TYPE_CHECKING:
     from .config import ModelConfig
@@ -27,18 +28,25 @@ if TYPE_CHECKING:
 
 class Qwen3Attention(BaseOP):
     def __init__(self, config: ModelConfig, layer_idx: int):
-        self.num_heads = config.num_qo_heads
-        self.num_kv_heads = config.num_kv_heads
+        tp_size = get_parallel_context().tensor_parallel_size
+        self.num_heads = divide(config.num_qo_heads, tp_size, "query heads")
+        self.num_kv_heads = divide(config.num_kv_heads, tp_size, "kv heads")
         self.head_dim = config.head_dim
-        self._scale = config.head_dim ** -0.5
+        self._scale = config.head_dim**-0.5
         self._layer_idx = layer_idx
 
         self.q_size = self.num_heads * self.head_dim
         self.kv_size = self.num_kv_heads * self.head_dim
         self.qkv_proj = LinearQKVMerged(
-            config.hidden_size, self.q_size, self.kv_size
+            config.hidden_size,
+            config.num_qo_heads * self.head_dim,
+            config.num_kv_heads * self.head_dim,
         )
-        self.o_proj = Linear(self.num_heads * self.head_dim, config.hidden_size)
+        self.o_proj = LinearRowParallel(
+            config.num_qo_heads * self.head_dim,
+            config.hidden_size,
+            collective_name=f"attention_o.layer_{layer_idx:02d}",
+        )
 
         self.q_norm = RMSNorm(self.head_dim, config.rms_norm_eps)
         self.k_norm = RMSNorm(self.head_dim, config.rms_norm_eps)
@@ -67,11 +75,15 @@ class Qwen3Attention(BaseOP):
 
 
 class Qwen3MLP(BaseOP):
-    def __init__(self, config: ModelConfig):
+    def __init__(self, config: ModelConfig, layer_idx: int):
         self.gate_up_proj = LinearColParallelMerged(
             config.hidden_size, [config.intermediate_size, config.intermediate_size]
         )
-        self.down_proj = Linear(config.intermediate_size, config.hidden_size)
+        self.down_proj = LinearRowParallel(
+            config.intermediate_size,
+            config.hidden_size,
+            collective_name=f"mlp_down.layer_{layer_idx:02d}",
+        )
         match config.hidden_act:
             case "silu":
                 self._act_fn = silu_and_mul
@@ -86,7 +98,7 @@ class Qwen3MLP(BaseOP):
 class Qwen3DecoderLayer(BaseOP):
     def __init__(self, config: ModelConfig, layer_idx: int):
         self.self_attn = Qwen3Attention(config, layer_idx)
-        self.mlp = Qwen3MLP(config)
+        self.mlp = Qwen3MLP(config, layer_idx)
         self.input_layernorm = RMSNormFused(config.hidden_size, config.rms_norm_eps)
         self.post_attention_layernorm = RMSNormFused(
             config.hidden_size, config.rms_norm_eps
@@ -142,7 +154,9 @@ class Qwen3ForCausalLM(BaseLLMModel):
             config.vocab_size,
             config.hidden_size,
             tie_word_embeddings=config.tie_word_embeddings,
-            tied_embedding=self.model.embed_tokens if config.tie_word_embeddings else None,
+            tied_embedding=self.model.embed_tokens
+            if config.tie_word_embeddings
+            else None,
         )
 
     def forward(

@@ -53,6 +53,10 @@ checkpoints/
 *.log
 logs/
 
+# Agent cache benchmark artifacts
+.cache/agent-cache-benchmark/
+benchmark/results/
+
 # OS
 .DS_Store
 Thumbs.db

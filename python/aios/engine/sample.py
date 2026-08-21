@@ -104,7 +104,34 @@ class Sampler:
     def sample(self, logits: torch.Tensor, args: BatchSamplingArgs) -> torch.Tensor:
         with torch.cuda.nvtx.range("Sampler"):
             if args.temperatures is None:
-                return torch.argmax(logits, dim=-1)
+                return stable_greedy_argmax(logits)
             return sample_impl(
                 logits.float(), args.temperatures, args.top_k, args.top_p
             )
+
+
+def stable_greedy_argmax(logits: torch.Tensor) -> torch.Tensor:
+    """Choose a deterministic token when top logits differ by one dtype ULP.
+
+    Cached and uncached prefill can use different attention tilings.  In BF16,
+    mathematically equivalent paths may therefore round two nearly tied logits
+    in opposite directions.  Treating the immediately preceding representable
+    value as a tie keeps greedy token selection stable without introducing an
+    arbitrary fixed epsilon.  As with ``torch.argmax``, the lowest token id wins
+    a tie.
+    """
+
+    if not logits.is_floating_point():
+        raise TypeError("greedy logits must use a floating-point dtype")
+    max_values = logits.amax(dim=-1, keepdim=True)
+    previous_values = torch.nextafter(
+        max_values, torch.full_like(max_values, -torch.inf)
+    )
+    token_ids = torch.arange(logits.shape[-1], device=logits.device)
+    sentinel = logits.shape[-1]
+    candidates = torch.where(
+        logits >= previous_values,
+        token_ids,
+        sentinel,
+    )
+    return candidates.amin(dim=-1)

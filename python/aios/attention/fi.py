@@ -46,7 +46,8 @@ class FIMetadata(BaseAttnMetadata):
     page_size: Literal[1]
     pos_encoding_mode: str
     seq_lens_cpu: torch.Tensor
-    dtype: torch.dtype
+    q_dtype: torch.dtype
+    kv_dtype: torch.dtype
     wrapper: Any
     initialized: bool = False
 
@@ -66,13 +67,22 @@ class FIMetadata(BaseAttnMetadata):
 
 
 class FlashInferBackend(BaseAttnBackend):
-    def __init__(self, config: ModelConfig) -> None:
+    def __init__(
+        self,
+        config: ModelConfig,
+        q_dtype: torch.dtype,
+        num_qo_heads: int | None = None,
+        num_kv_heads: int | None = None,
+    ) -> None:
         from flashinfer import (
             BatchDecodeWithPagedKVCacheWrapper,
             BatchPrefillWithPagedKVCacheWrapper,
         )
 
         self.config = config
+        self.q_dtype = q_dtype
+        self.qo_head_local = num_qo_heads or config.num_qo_heads
+        self.kv_head_local = num_kv_heads or config.num_kv_heads
         self.kvcache = get_global_ctx().kv_cache
         self.device = self.kvcache.device
         self.float_workspace_buffer = torch.empty(
@@ -95,8 +105,6 @@ class FlashInferBackend(BaseAttnBackend):
         self.int_workspace_buffer = self.prefill_wrapper._int_workspace_buffer
         self.decode_wrapper._int_workspace_buffer = self.int_workspace_buffer
 
-        self.qo_head_local = config.num_qo_heads
-        self.kv_head_local = config.num_kv_heads
         self.cached_ones_cpu = torch.tensor([], dtype=torch.int32, pin_memory=True)
         self.capture_bs: List[int] = []
         self.max_graph_bs = 0
@@ -125,8 +133,8 @@ class FlashInferBackend(BaseAttnBackend):
                 page_size=metadata.page_size,
                 pos_encoding_mode=metadata.pos_encoding_mode,
                 seq_lens=metadata.seq_lens_cpu,
-                q_data_type=metadata.dtype,
-                kv_data_type=metadata.dtype,
+                q_data_type=metadata.q_dtype,
+                kv_data_type=metadata.kv_dtype,
                 non_blocking=True,
                 causal=True,
             )
@@ -141,9 +149,9 @@ class FlashInferBackend(BaseAttnBackend):
                 page_size=metadata.page_size,
                 pos_encoding_mode=metadata.pos_encoding_mode,
                 seq_lens=metadata.seq_lens_cpu,
-                data_type=metadata.dtype,
-                q_data_type=metadata.dtype,
-                kv_data_type=metadata.dtype,
+                data_type=metadata.q_dtype,
+                q_data_type=metadata.q_dtype,
+                kv_data_type=metadata.kv_dtype,
                 non_blocking=True,
             )
         self.last_event.record()
@@ -173,7 +181,12 @@ class FlashInferBackend(BaseAttnBackend):
         self.kvcache.store_kv(k, v, batch.out_loc, layer_id)
         kv_cache = (self.kvcache.k_cache(layer_id), self.kvcache.v_cache(layer_id))
         kv_cache = (_flatten_cache(kv_cache[0]), _flatten_cache(kv_cache[1]))
-        return metadata.wrapper.run(q=q, paged_kv_cache=kv_cache)
+        return metadata.wrapper.run(
+            q=q,
+            paged_kv_cache=kv_cache,
+            k_scale=self.kvcache.k_scale(layer_id),
+            v_scale=self.kvcache.v_scale(layer_id),
+        )
 
     def prepare_metadata(self, batch: Batch) -> None:
         reqs = batch.padded_reqs
@@ -208,7 +221,8 @@ class FlashInferBackend(BaseAttnBackend):
             page_size=1,
             pos_encoding_mode="NONE",
             seq_lens_cpu=seq_lens_cpu,
-            dtype=self.kvcache.dtype,
+            q_dtype=self.q_dtype,
+            kv_dtype=self.kvcache.dtype,
             wrapper=self.decode_wrapper if batch.is_decode else self.prefill_wrapper,
         )
 
@@ -222,7 +236,7 @@ class FlashInferBackend(BaseAttnBackend):
 
     @cached_property
     def use_tensor_cores(self) -> bool:
-        return self.config.num_qo_heads // self.config.num_kv_heads >= 4
+        return self.qo_head_local // self.kv_head_local >= 4
 
     def prepare_for_capture(self, batch: Batch) -> None:
         from flashinfer import CUDAGraphBatchDecodeWithPagedKVCacheWrapper

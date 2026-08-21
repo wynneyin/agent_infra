@@ -142,3 +142,20 @@ def test_reset_rejects_active_lease_then_returns_all_prefix_slots() -> None:
     assert manager.allocator.available_size == 4
     assert manager.prefix_index.block_count == 0
     manager.check_integrity()
+
+
+def test_cache_state_reports_capacity_occupancy_and_metadata() -> None:
+    manager = _manager(num_pages=4)
+    prompt = _prompt(token_ids=(10, 11, 12))
+    slots = manager.allocator.allocate(3)
+    assert manager.prefix_index is not None
+    manager.prefix_index.insert(prompt, slots, cacheable_len=3)
+
+    state = manager.state_snapshot()
+
+    assert state["prefix_cache_capacity_tokens"] == 4
+    assert state["prefix_cache_allocated_tokens"] == 3
+    assert state["prefix_cache_resident_tokens"] == 3
+    assert state["prefix_cache_free_tokens"] == 1
+    assert state["prefix_cache_gpu_utilization"] == 0.75
+    assert state["prefix_cache_cpu_metadata_bytes"] > 0

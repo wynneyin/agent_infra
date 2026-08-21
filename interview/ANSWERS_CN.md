@@ -1,5 +1,11 @@
 # 《LLM 推理引擎优化》专项深挖 —— 答卷
 
+> **状态说明（2026-08-20）**：这份答卷保留的是实现前的面试分析快照，正文中
+> “没有 prefix caching / FP8 KV”的描述不再代表当前仓库状态。Prefix Cache
+> 已落地；物理 FP8 E4M3 KV V1、真实 GPU 数据与边界见
+> [FP8 KV Cache V1 README](../benchmark/FP8_KV_README.md)。这里不批量改写旧答案，
+> 以免把历史分析脚本的 vLLM/fake-quant 数据和新的 AIOS 端到端数据混为一谈。
+
 ## 怎么读这份答卷
 
 全文只有三种标记，含义严格区分：
@@ -28,7 +34,7 @@ python interview/merge_report.py                # 汇总成 interview/RESULTS.md
 环境变量：`MODEL` `BIG_MODEL` `MAX_BS` `DECODE_REQS` `LONG_PROMPT` `CTX_LEN` `SKIP_HEAVY`。
 日志在 `interview/results/logs/`，结果 JSON 在 `interview/results/`，某阶段挂掉不影响其他阶段。
 
-**一句话先说清楚本仓库的边界**（细节见 [附录 A](#附录-a诚实清单本仓库还没有的东西)）：`aios` 已实现 continuous batching、paged KV（`page_size=1`）、分桶 decode CUDA graph；**没有** chunked prefill、**没有** prefix caching、**没有** FP8 KV。凡是问到后三者的题，我答的是设计与代价分析，并明确标注「本仓库未实现」——不把设计当成已完成的工作说。
+**原答卷写作时的边界**（细节见 [附录 A](#附录-a诚实清单本仓库还没有的东西)）：当时 `aios` 已实现 continuous batching、paged KV（`page_size=1`）、分桶 decode CUDA graph；尚未实现 chunked prefill、prefix caching 和 FP8 KV。凡是问到后三者的题，原文答的是设计与代价分析。当前状态以仓库根 README 和上方状态说明为准。
 
 ---
 

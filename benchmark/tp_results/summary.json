@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "measured_at_utc": "2026-08-20",
+  "hardware": {
+    "gpu_count": 2,
+    "gpu_model": "NVIDIA GeForce RTX 4090",
+    "gpu_memory_mib": 24564
+  },
+  "software": {
+    "model_dtype": "torch.bfloat16",
+    "kv_cache_dtype": "bf16",
+    "cuda_graph": false,
+    "attention_backend": "FlashInfer FA2",
+    "launcher": "torch.distributed.run",
+    "collective_backend": "NCCL"
+  },
+  "qwen3_0_6b_comparison": {
+    "workload": {
+      "prompt_tokens_per_request": 128,
+      "output_tokens_per_request": 4,
+      "requests": 2,
+      "warmups": 2,
+      "memory_ratio": 0.3
+    },
+    "tp1": {
+      "model_memory_bytes_per_rank": 1296039936,
+      "kv_bytes_per_token_per_rank": 114688,
+      "kv_num_pages": 53611,
+      "latency_seconds": 0.05519018694758415,
+      "output_tokens_per_second": 144.95330497064361,
+      "outputs": [[715, 1900, 220, 16], [715, 1900, 220, 17]]
+    },
+    "tp2": {
+      "model_memory_bytes_per_rank": 662700032,
+      "kv_bytes_per_token_per_rank": 57344,
+      "kv_num_pages": 118266,
+      "latency_seconds": 0.07938481867313385,
+      "output_tokens_per_second": 100.77493573349226,
+      "outputs": [[715, 1900, 220, 16], [715, 1900, 220, 17]]
+    },
+    "comparison": {
+      "generated_token_agreement": 1.0,
+      "exact_request_outputs": 2,
+      "total_requests": 2,
+      "model_memory_reduction_per_rank": 0.488672,
+      "kv_bytes_reduction_per_rank": 0.5,
+      "kv_page_capacity_multiplier": 2.206,
+      "tp2_latency_overhead": 0.4384
+    }
+  },
+  "qwen3_14b_tp2": {
+    "workload": {
+      "prompt_tokens_per_request": 256,
+      "output_tokens_per_request": 8,
+      "requests": 2,
+      "warmups": 1,
+      "memory_ratio": 0.85
+    },
+    "model_memory_bytes_global_estimate": 29876027392,
+    "model_memory_bytes_per_rank": 14938013696,
+    "kv_allocated_bytes_per_rank": 6154977280,
+    "kv_bytes_per_token_per_rank": 81920,
+    "kv_num_pages": 75133,
+    "peak_torch_allocated_bytes_per_rank": 21293475840,
+    "load_seconds": 10.660179386846721,
+    "latency_seconds": 0.36638023518025875,
+    "output_tokens_per_second": 43.670477999797164,
+    "outputs": [
+      [320, 16, 15, 15, 4244, 340, 1900, 220],
+      [320, 16, 15, 15, 4244, 340, 1900, 220]
+    ]
+  }
+}

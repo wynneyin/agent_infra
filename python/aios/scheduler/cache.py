@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import heapq
+import hashlib
+import json
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, List, Tuple
 
@@ -24,6 +27,17 @@ if TYPE_CHECKING:
 
 def _div_ceil(a: int, b: int) -> int:
     return (a + b - 1) // b
+
+
+class _LogicalClock:
+    """Deterministic clock for replicated TP prefix-cache policy decisions."""
+
+    def __init__(self) -> None:
+        self._tick = 0
+
+    def __call__(self) -> float:
+        self._tick += 1
+        return float(self._tick)
 
 
 class PageAllocator:
@@ -111,6 +125,7 @@ class CacheManager:
         eviction_policy: "EvictionPolicy | None" = None,
         session_tracker: SessionActivityTracker | None = None,
         metrics: CacheMetrics | None = None,
+        deterministic_clock: bool = False,
     ) -> None:
         if enable_prefix_cache and page_size != 1:
             raise ValueError("prefix cache MVP requires page_size == 1")
@@ -120,10 +135,12 @@ class CacheManager:
         self.num_pages = num_pages
         self.page_table = page_table
         self.page_size = page_size
+        self._clock = _LogicalClock() if deterministic_clock else None
         self.allocator = PageAllocator(num_pages=num_pages, page_size=page_size)
         self.prefix_index = (
             SharedPrefixIndex(
                 cache_namespace,
+                clock=self._clock if self._clock is not None else time.monotonic,
                 eviction_policy=eviction_policy,
                 session_tracker=session_tracker,
                 metrics=metrics,
@@ -266,6 +283,40 @@ class CacheManager:
             return CacheMetrics().snapshot()
         return self.prefix_index.metrics.snapshot()
 
+    def state_snapshot(self) -> dict[str, int | float]:
+        resident_pages = self.prefix_index.block_count if self.prefix_index else 0
+        protected_pages = self.prefix_index.protected_size if self.prefix_index else 0
+        capacity_tokens = self.num_pages * self.page_size
+        allocated_tokens = capacity_tokens - self.allocator.available_size
+        return {
+            "prefix_cache_allocated_tokens": allocated_tokens,
+            "prefix_cache_capacity_tokens": capacity_tokens,
+            "prefix_cache_cpu_metadata_bytes": (
+                self.prefix_index.metadata_bytes if self.prefix_index else 0
+            ),
+            "prefix_cache_free_tokens": self.allocator.available_size,
+            "prefix_cache_gpu_utilization": (
+                allocated_tokens / capacity_tokens if capacity_tokens else 0.0
+            ),
+            "prefix_cache_protected_tokens": protected_pages * self.page_size,
+            "prefix_cache_resident_tokens": resident_pages * self.page_size,
+        }
+
+    def set_prefix_cache_policy(self, eviction_policy, session_tracker) -> None:
+        if self.prefix_index is None:
+            raise RuntimeError("Agent prefix cache is disabled")
+        self.prefix_index.set_eviction_policy(eviction_policy, session_tracker)
+
+    def eviction_events_snapshot(self) -> tuple[dict[str, object], ...]:
+        if self.prefix_index is None:
+            return ()
+        return self.prefix_index.eviction_events_snapshot()
+
+    def eviction_event_count(self) -> int:
+        if self.prefix_index is None:
+            return 0
+        return self.prefix_index.eviction_event_count
+
     def check_integrity(self) -> None:
         self.allocator.check_integrity()
         if self.prefix_index is None:
@@ -280,6 +331,24 @@ class CacheManager:
             raise RuntimeError(
                 f"prefix index slots also appear in allocator free list: {overlapping}"
             )
+
+    def control_plane_fingerprint(self) -> int:
+        """Digest state that must remain replicated across tensor-parallel ranks."""
+
+        prefix_fingerprint = (
+            self.prefix_index.state_fingerprint() if self.prefix_index else 0
+        )
+        payload = json.dumps(
+            {
+                "available_pages": self.allocator.available_pages,
+                "num_pages": self.num_pages,
+                "page_size": self.page_size,
+                "prefix": prefix_fingerprint,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big", signed=True)
 
     def _ensure_free_pages(self, needed_pages: int) -> None:
         if needed_pages <= self.allocator.available_pages:

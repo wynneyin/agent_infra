@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "measured_at": "2026-08-20",
+  "hardware": {
+    "device": "NVIDIA GeForce RTX 4090",
+    "compute_capability": "8.9"
+  },
+  "fused_store_smoke": {
+    "shape": {
+      "tokens": 4096,
+      "kv_heads": 8,
+      "head_dim": 128
+    },
+    "bf16_bytes": 33554432,
+    "fp8_bytes": 16777216,
+    "capacity_multiplier": 2.0,
+    "bf16_p50_us": 74.75200295448303,
+    "fp8_p50_us": 74.75200295448303,
+    "relative_mae": 0.02255275472998619,
+    "clipped_fraction": 0.0,
+    "physical_fp8_storage": true
+  },
+  "qwen3_0_6b_smoke": {
+    "prompt_tokens": 512,
+    "generated_tokens": 8,
+    "bf16_pages": 36810,
+    "fp8_pages": 73071,
+    "page_capacity_multiplier": 1.9850855745721272,
+    "bf16_p50_ms": 83.88685248792171,
+    "fp8_p50_ms": 88.29110395163298,
+    "token_agreement": 1.0
+  },
+  "qwen3_4b_2048": {
+    "calibration_tokens": 4096,
+    "calibration_headroom": 1.05,
+    "prompt_tokens": 2048,
+    "max_tokens_per_request": 8,
+    "requests": 8,
+    "warmups": 2,
+    "bf16_bytes_per_token": 147456,
+    "fp8_bytes_per_token": 73728,
+    "bf16_pages": 25854,
+    "fp8_pages": 50785,
+    "page_capacity_multiplier": 1.96429952811944,
+    "bf16_p50_ms": 252.5864467024803,
+    "fp8_p50_ms": 258.53061955422163,
+    "fp8_latency_change": 0.02353322259573565,
+    "exact_request_outputs": 8,
+    "total_requests": 8,
+    "token_agreement": 1.0
+  },
+  "qwen3_4b_8192": {
+    "prompt_tokens": 8192,
+    "max_tokens_per_request": 32,
+    "requests": 4,
+    "warmups": 1,
+    "bf16_pages": 25540,
+    "fp8_pages": 50156,
+    "page_capacity_multiplier": 1.9638214565387628,
+    "bf16_p50_ms": 1141.536757349968,
+    "fp8_p50_ms": 1179.0779461152852,
+    "fp8_latency_change": 0.03288653514392581,
+    "exact_request_outputs": 3,
+    "total_requests": 4,
+    "token_agreement": 0.984375
+  }
+}

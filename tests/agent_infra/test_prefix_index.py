@@ -183,3 +183,71 @@ def test_slot_ownership_and_reset_integrity() -> None:
     assert index.reset() == (60, 61, 62, 63)
     assert index.block_count == 0
     index.check_integrity()
+
+
+def test_eviction_records_bounded_content_free_diagnostics() -> None:
+    index = SharedPrefixIndex(NAMESPACE)
+    prompt = _prompt(token_ids=(10, 11, 12))
+    index.insert(prompt, (70, 71, 72), cacheable_len=3)
+
+    assert index.evict(1) == (72,)
+
+    event = index.eviction_events_snapshot()[-1]
+    assert index.eviction_event_count == 1
+    assert event["physical_slot"] == 72
+    assert event["policy"] == "LRUEvictionPolicy"
+    assert event["eviction_reason"] == "least_recently_used_leaf"
+    assert event["recompute_cost"] == 1.0
+    assert "token_ids" not in event
+    assert "prompt" not in event
+    index.check_integrity()
+
+    index.reset()
+    assert index.eviction_events_snapshot() == ()
+    assert index.eviction_event_count == 1
+
+
+def test_recompute_cost_is_descendant_depth_and_exposed_leaf_resets() -> None:
+    index = SharedPrefixIndex(NAMESPACE)
+    prompt = _prompt(token_ids=(10, 11, 12, 13))
+    hashes = build_block_hashes(prompt, NAMESPACE)
+    index.insert(prompt, (90, 91, 92, 93), cacheable_len=4)
+
+    assert [index.get_block(block_hash).recompute_cost for block_hash in hashes] == [
+        4.0,
+        3.0,
+        2.0,
+        1.0,
+    ]
+
+    assert index.evict(1) == (93,)
+    assert index.get_block(hashes[-2]).recompute_cost == 1.0
+
+
+def test_policy_switch_requires_no_active_lease() -> None:
+    from agent_infra import LRUEvictionPolicy, SessionActivityTracker
+
+    index = SharedPrefixIndex(NAMESPACE)
+    prompt = _prompt()
+    index.insert(prompt, (80, 81, 82, 83), cacheable_len=4)
+    lease = index.acquire(prompt)
+
+    with pytest.raises(RuntimeError, match="active cache leases"):
+        index.set_eviction_policy(LRUEvictionPolicy(), SessionActivityTracker())
+
+    index.release(lease)
+    index.set_eviction_policy(LRUEvictionPolicy(), SessionActivityTracker())
+
+
+def test_state_fingerprint_tracks_control_state_not_rank_local_slots_or_time() -> None:
+    first = SharedPrefixIndex(NAMESPACE, clock=lambda: 1.0)
+    second = SharedPrefixIndex(NAMESPACE, clock=lambda: 999.0)
+    prompt = _prompt()
+    first.insert(prompt, (100, 101, 102, 103), cacheable_len=4)
+    second.insert(prompt, (200, 201, 202, 203), cacheable_len=4)
+
+    assert first.state_fingerprint() == second.state_fingerprint()
+
+    lease = first.acquire(prompt)
+    first.release(lease)
+    assert first.state_fingerprint() != second.state_fingerprint()

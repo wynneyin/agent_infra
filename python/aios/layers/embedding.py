@@ -6,16 +6,33 @@ import torch
 import torch.nn.functional as F
 
 from aios.core import get_global_ctx
+from aios.distributed import divide, get_parallel_context
 
 from .base import BaseOP, _concat_prefix
 
 
 class Embedding(BaseOP):
     def __init__(self, num_embeddings: int, embedding_dim: int):
-        self.weight = torch.empty(num_embeddings, embedding_dim)
+        parallel = get_parallel_context()
+        self._global_num_embeddings = num_embeddings
+        self._local_num_embeddings = divide(
+            num_embeddings,
+            parallel.tensor_parallel_size,
+            "vocabulary size",
+        )
+        self._vocab_start = parallel.tensor_parallel_rank * self._local_num_embeddings
+        self._vocab_end = self._vocab_start + self._local_num_embeddings
+        self.weight = torch.empty(self._local_num_embeddings, embedding_dim)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        return F.embedding(input_ids, self.weight)
+        parallel = get_parallel_context()
+        if not parallel.enabled:
+            return F.embedding(input_ids, self.weight)
+        outside = (input_ids < self._vocab_start) | (input_ids >= self._vocab_end)
+        local_ids = (input_ids - self._vocab_start).masked_fill(outside, 0)
+        output = F.embedding(local_ids, self.weight)
+        output.masked_fill_(outside.unsqueeze(-1), 0)
+        return parallel.all_reduce(output, name="embedding")
 
 
 class LMHead(BaseOP):
@@ -26,10 +43,17 @@ class LMHead(BaseOP):
         tie_word_embeddings: bool = False,
         tied_embedding: Embedding | None = None,
     ):
+        parallel = get_parallel_context()
+        self._global_num_embeddings = num_embeddings
+        self._local_num_embeddings = divide(
+            num_embeddings,
+            parallel.tensor_parallel_size,
+            "vocabulary size",
+        )
         self._tie_word_embeddings = tie_word_embeddings
         self._tied_embedding = tied_embedding
         if not tie_word_embeddings:
-            self.weight = torch.empty(num_embeddings, embedding_dim)
+            self.weight = torch.empty(self._local_num_embeddings, embedding_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         ctx = get_global_ctx()
@@ -38,7 +62,10 @@ class LMHead(BaseOP):
             indices = batch.attn_metadata.get_last_indices(batch.size)
             x = x[indices].contiguous()
         w = self._tied_embedding.weight if self._tie_word_embeddings else self.weight
-        return F.linear(x, w)
+        local_logits = F.linear(x, w)
+        return get_parallel_context().all_gather_last_dim(
+            local_logits, name="lm_head_logits"
+        )
 
     def load_state_dict(
         self,

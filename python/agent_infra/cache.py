@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
 import json
 import struct
+import sys
 import time
 from typing import Protocol
 
@@ -156,6 +158,8 @@ class SharedPrefixIndex:
         self._slot_owners: dict[int, bytes] = {}
         self._active_leases: dict[int, CacheLease] = {}
         self._next_lease_id = 1
+        self._eviction_events: deque[dict[str, object]] = deque(maxlen=512)
+        self._eviction_event_count = 0
 
     @property
     def block_count(self) -> int:
@@ -172,6 +176,75 @@ class SharedPrefixIndex:
     @property
     def resident_slots(self) -> tuple[int, ...]:
         return tuple(sorted(self._slot_owners))
+
+    @property
+    def metadata_bytes(self) -> int:
+        """Approximate owned CPU metadata bytes without exposing prompt content."""
+
+        total = sum(
+            sys.getsizeof(value)
+            for value in (
+                self._blocks,
+                self._slot_owners,
+                self._active_leases,
+                self._eviction_events,
+            )
+        )
+        seen_bytes: set[int] = set()
+        seen_strings: set[int] = set()
+
+        def add_bytes(value: bytes | None) -> int:
+            if value is None or id(value) in seen_bytes:
+                return 0
+            seen_bytes.add(id(value))
+            return sys.getsizeof(value)
+
+        def add_string(value: str | None) -> int:
+            if value is None or id(value) in seen_strings:
+                return 0
+            seen_strings.add(id(value))
+            return sys.getsizeof(value)
+
+        for block_hash, block in self._blocks.items():
+            total += add_bytes(block_hash)
+            total += sys.getsizeof(block) + sys.getsizeof(block.key)
+            total += add_bytes(block.key.parent_hash)
+            total += add_string(block.key.sharing_barrier)
+            total += sys.getsizeof(block.children)
+            total += sum(add_bytes(child) for child in block.children)
+            total += sys.getsizeof(block.accessing_agents)
+            total += sum(add_string(agent) for agent in block.accessing_agents)
+            total += sys.getsizeof(block.accessing_sessions)
+            for agent_id, session_id in block.accessing_sessions:
+                total += sys.getsizeof((agent_id, session_id))
+                total += add_string(agent_id) + add_string(session_id)
+            total += sys.getsizeof(block.context_access_counts)
+        for lease in self._active_leases.values():
+            total += sys.getsizeof(lease)
+            total += sys.getsizeof(lease.block_hashes)
+            total += sum(add_bytes(block_hash) for block_hash in lease.block_hashes)
+            total += sys.getsizeof(lease.physical_slots)
+        for event in self._eviction_events:
+            total += sys.getsizeof(event)
+            total += sum(sys.getsizeof(value) for value in event.values())
+        return total
+
+    def set_eviction_policy(
+        self,
+        eviction_policy: EvictionPolicy,
+        session_tracker: SessionActivityTracker,
+    ) -> None:
+        if self._active_leases:
+            raise RuntimeError("cannot change eviction policy with active cache leases")
+        self.eviction_policy = eviction_policy
+        self.session_tracker = session_tracker
+
+    def eviction_events_snapshot(self) -> tuple[dict[str, object], ...]:
+        return tuple(deepcopy(event) for event in self._eviction_events)
+
+    @property
+    def eviction_event_count(self) -> int:
+        return self._eviction_event_count
 
     def cacheable_length(self, prompt: AgentPrompt) -> int:
         normalized = normalize_agent_prompt(prompt)
@@ -293,6 +366,17 @@ class SharedPrefixIndex:
                 )
             inserted_tokens += 1
 
+        # Descriptors form one root-to-leaf path.  Refreshing it once in reverse
+        # keeps the descendant-depth proxy exact in O(prompt length); walking all
+        # ancestors after every inserted token would make cold insertion O(n²).
+        if inserted_tokens:
+            for descriptor in reversed(descriptors):
+                block = self._blocks[descriptor.block_hash]
+                block.recompute_cost = 1.0 + max(
+                    (self._blocks[child].recompute_cost for child in block.children),
+                    default=0.0,
+                )
+
         result = InsertResult(
             inserted_tokens=inserted_tokens,
             duplicate_slots=tuple(duplicate_slots),
@@ -313,11 +397,44 @@ class SharedPrefixIndex:
             if not leaves:
                 break
             policy_started = self._timer()
-            ranked = self.eviction_policy.rank(leaves, self._clock())
-            self.metrics.add_policy_seconds(self._timer() - policy_started)
+            now = self._clock()
+            ranked = self.eviction_policy.rank(leaves, now)
             if not ranked:
+                self.metrics.add_policy_seconds(self._timer() - policy_started)
                 break
-            evicted.append(self._remove_leaf(ranked[0]))
+            victim = self._blocks[ranked[0]]
+            score_breakdown = getattr(self.eviction_policy, "score_breakdown", None)
+            scores = (
+                score_breakdown(leaves, now).get(victim.block_hash, {})
+                if callable(score_breakdown)
+                else {}
+            )
+            self.metrics.add_policy_seconds(self._timer() - policy_started)
+            self._eviction_events.append(
+                {
+                    "access_count": victim.access_count,
+                    "accessing_agent_count": len(victim.accessing_agents),
+                    "context_access_counts": {
+                        context_type.value: count
+                        for context_type, count in sorted(
+                            victim.context_access_counts.items(),
+                            key=lambda item: item[0].value,
+                        )
+                    },
+                    "eviction_reason": (
+                        "lowest_agent_aware_keep_score"
+                        if scores
+                        else "least_recently_used_leaf"
+                    ),
+                    "last_access_age_seconds": max(0.0, now - victim.last_access_at),
+                    "physical_slot": victim.physical_slot,
+                    "policy": type(self.eviction_policy).__name__,
+                    "recompute_cost": victim.recompute_cost,
+                    "scores": scores,
+                }
+            )
+            self._eviction_event_count += 1
+            evicted.append(self._remove_leaf(victim.block_hash))
         self.metrics.record_evict(len(evicted))
         return tuple(evicted)
 
@@ -329,6 +446,7 @@ class SharedPrefixIndex:
         slots = self.resident_slots
         self._blocks.clear()
         self._slot_owners.clear()
+        self._eviction_events.clear()
         return slots
 
     def ref_count(self, block_hash: bytes) -> int:
@@ -368,6 +486,55 @@ class SharedPrefixIndex:
                 child = self._blocks.get(child_hash)
                 if child is None or child.key.parent_hash != block_hash:
                     raise RuntimeError("cache child/parent relationship mismatch")
+
+    def state_fingerprint(self) -> int:
+        """Return a stable digest of scheduling-relevant replicated state.
+
+        Timing metrics and physical slot numbers are deliberately excluded.  TP
+        ranks own different KV shards, so slot identity is local; the hash-chain,
+        access history, leases, and eviction policy must nevertheless agree.
+        """
+
+        blocks = []
+        for block_hash, block in sorted(self._blocks.items()):
+            blocks.append(
+                {
+                    "hash": block_hash.hex(),
+                    "parent": (
+                        block.key.parent_hash.hex()
+                        if block.key.parent_hash is not None
+                        else None
+                    ),
+                    "ref_count": block.ref_count,
+                    "access_count": block.access_count,
+                    "agents": sorted(block.accessing_agents),
+                    "sessions": sorted(block.accessing_sessions),
+                    "context": sorted(
+                        (context.value, count)
+                        for context, count in block.context_access_counts.items()
+                    ),
+                    "children": sorted(child.hex() for child in block.children),
+                    "recompute_cost": block.recompute_cost,
+                }
+            )
+        leases = [
+            {
+                "cached_len": lease.cached_len,
+                "hashes": [value.hex() for value in lease.block_hashes],
+            }
+            for _, lease in sorted(self._active_leases.items())
+        ]
+        payload = json.dumps(
+            {
+                "blocks": blocks,
+                "leases": leases,
+                "next_lease_id": self._next_lease_id,
+                "policy": type(self.eviction_policy).__name__,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big", signed=True)
 
     def _preflight_insert(
         self,
@@ -422,7 +589,12 @@ class SharedPrefixIndex:
             raise RuntimeError("only unreferenced leaf blocks can be evicted")
         parent_hash = block.key.parent_hash
         if parent_hash is not None:
-            self._blocks[parent_hash].children.remove(block_hash)
+            parent = self._blocks[parent_hash]
+            parent.children.remove(block_hash)
+            # Policies only rank leaves.  A newly exposed leaf has no cached
+            # descendants, so its exact candidate recompute cost is immediately 1.
+            if not parent.children:
+                parent.recompute_cost = 1.0
         del self._slot_owners[block.physical_slot]
         del self._blocks[block_hash]
         return block.physical_slot
